@@ -86,14 +86,14 @@ jpackage `
   --main-class miwayomi.desktop.DesktopMainKt `
   --name miwayomi `
   --type exe `
-  --app-version "1.1" `
+  --app-version "1.2" `
   --vendor miwayomi `
   --win-menu `
   --win-shortcut `
   --dest dist
 ```
 
-Output: `dist/miwayomi-1.1.exe` (includes its own JRE; no Java required on the target PC).
+Output: `dist/miwayomi-1.2.exe` (includes its own JRE; no Java required on the target PC).
 
 ### B) Lightweight Windows installer without JRE (`-nojre` via NSIS)
 
@@ -106,14 +106,14 @@ Can be built from Linux or macOS without a Windows machine (requires **JDK 21** 
 #   Arch:          yay -S nsis
 
 ./gradlew :server:shadowJar --no-daemon
-./packaging/build-installer.sh 1.1
+./packaging/build-installer.sh 1.2
 # Output: packaging/dist/miwayomi-setup.exe
 ```
 
 To bundle a Windows JRE into the NSIS installer instead:
 
 ```bash
-JRE_ZIP=/path/to/temurin-21-jdk_windows-x64_bin.zip ./packaging/build-installer.sh 1.1
+JRE_ZIP=/path/to/temurin-21-jdk_windows-x64_bin.zip ./packaging/build-installer.sh 1.2
 ```
 
 ---

@@ -2,10 +2,12 @@ package miwayomi.api
 
 import android.compat.CompatRuntime
 import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.SqliteStore
 import eu.kanade.tachiyomi.network.StoredExtension
+import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.MangaSource
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
@@ -59,7 +61,24 @@ fun syncExtensionRegistry(extensionManager: ExtensionManager) {
 }
 
 @Serializable
-data class RepoSourceDto(val name: String, val lang: String)
+data class RepoSourceDto(
+    val name: String,
+    val lang: String,
+    val id: String = "",
+    val type: String = "",
+    val configurable: Boolean = false,
+    val enabled: Boolean = true,
+)
+
+@Serializable
+data class SourceToggleReqDto(
+    val sourceId: String = "",
+    val sourceIds: List<String> = emptyList(),
+    val enabled: Boolean,
+)
+
+@Serializable
+data class SourceToggleResDto(val ok: Boolean, val enabled: Boolean = true, val error: String? = null)
 
 @Serializable
 data class RepoEntryDto(
@@ -71,6 +90,8 @@ data class RepoEntryDto(
     val version: String,
     val installed: Boolean,
     val sources: List<RepoSourceDto> = emptyList(),
+    val versionCode: Long = 0,
+    val isAnime: Boolean = false,
 )
 
 @Serializable
@@ -184,6 +205,7 @@ fun Application.registerExtensionApi() {
         // Keeps the registry (SQLite) in sync with what is actually loaded.
         get("/api/v1/extensions/installed") {
             val now = System.currentTimeMillis()
+            val disabled = store.disabledSourcesGet()
             val entries = extensionManager.loaded.map { ext ->
                 store.extensionUpsert(
                     StoredExtension(
@@ -199,25 +221,58 @@ fun Application.registerExtensionApi() {
                         installedAt = now,
                     ),
                 )
+                val sourceDtos = ext.sources.mapNotNull { s ->
+                    when (s) {
+                        is MangaSource -> RepoSourceDto(
+                            name = s.name,
+                            lang = s.lang,
+                            id = s.id.toString(),
+                            type = "manga",
+                            configurable = s is ConfigurableSource,
+                            enabled = !disabled.contains(s.id.toString()),
+                        )
+                        is AnimeSource -> RepoSourceDto(
+                            name = s.name,
+                            lang = s.lang,
+                            id = s.id.toString(),
+                            type = "anime",
+                            configurable = s is ConfigurableAnimeSource,
+                            enabled = !disabled.contains(s.id.toString()),
+                        )
+                        else -> null
+                    }
+                }
+                val distinctLangs = sourceDtos.map { it.lang }.filter { it.isNotBlank() }.distinct()
+                val extLang = when {
+                    distinctLangs.size == 1 -> distinctLangs.first()
+                    distinctLangs.size > 1 -> "all"
+                    else -> ""
+                }
                 RepoEntryDto(
                     name = ext.meta.name,
                     pkg = ext.meta.pkgName,
-                    lang = "",
+                    lang = extLang,
                     nsfw = ext.meta.isNsfw,
                     apk = ext.apk.name,
                     version = ext.meta.versionName,
                     installed = true,
-                    sources = ext.sources.mapNotNull { s ->
-                        val name = when (s) {
-                            is MangaSource -> s.name
-                            is AnimeSource -> s.name
-                            else -> null
-                        } ?: return@mapNotNull null
-                        RepoSourceDto(name, "")
-                    },
+                    sources = sourceDtos,
+                    versionCode = ext.meta.versionCode,
+                    isAnime = sourceDtos.any { it.type == "anime" },
                 )
             }
             call.respond(RepoListDto("installed", entries.size, entries.size, entries))
+        }
+
+        post("/api/v1/extensions/sources/toggle") {
+            val req = runCatching { call.receive<SourceToggleReqDto>() }.getOrNull()
+                ?: return@post call.respond(HttpStatusCode.BadRequest, SourceToggleResDto(false, error = "invalid body"))
+            val ids = (req.sourceIds + listOfNotNull(req.sourceId.takeIf { it.isNotBlank() })).distinct()
+            if (ids.isEmpty()) {
+                return@post call.respond(HttpStatusCode.BadRequest, SourceToggleResDto(false, error = "sourceId or sourceIds is required"))
+            }
+            store.setSourcesEnabled(ids, req.enabled)
+            call.respond(SourceToggleResDto(true, enabled = req.enabled))
         }
 
         // User-added repository URLs, persisted in the database so they don't

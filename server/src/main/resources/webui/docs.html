@@ -171,16 +171,16 @@
         <div class="card2">
           <h4>🖥️ Windows</h4>
           <p>Native installer — Start Menu &amp; desktop shortcut.</p>
-          <a class="btn-dl" href="https://github.com/miwayomi/miwayomi/releases/latest/download/miwayomi-setup.exe">⬇ Download installer (.exe)</a>
+          <a class="btn-dl" href="https://github.com/FatVenom/miwayomi-fork/releases/latest">⬇ Download installer (.exe)</a>
         </div>
         <div class="card2">
           <h4>🐧 🍎 Any OS (JAR)</h4>
           <p>Cross-platform JAR — needs <b>JDK 21</b>.</p>
-          <a class="btn-dl" href="https://github.com/miwayomi/miwayomi/releases/latest/download/miwayomi-all.jar">⬇ Download JAR</a>
+          <a class="btn-dl" href="https://github.com/FatVenom/miwayomi-fork/releases/latest/download/miwayomi-all.jar">⬇ Download JAR</a>
           <p class="hint">Run: <code>java -jar miwayomi-all.jar</code></p>
         </div>
       </div>
-      <p class="hint">All releases: <a href="https://github.com/miwayomi/miwayomi/releases">github.com/miwayomi/miwayomi/releases</a> · the Windows installer can also bundle a JRE for a fully standalone install.</p>
+      <p class="hint">All releases: <a href="https://github.com/FatVenom/miwayomi-fork/releases">github.com/FatVenom/miwayomi-fork/releases</a> · the Windows installer can also bundle a JRE for a fully standalone install.</p>
     </div>
 
     <h2 id="story">The story behind the name</h2>
@@ -327,8 +327,10 @@
       <tr><td>GET</td><td><code>/proxy|/hls|/dash|/dashseg</code></td><td>Media proxy (images are cached on disk).</td></tr>
       <tr><td>GET/POST</td><td><code>/sources/{id}/prefs</code></td><td>Source preferences.</td></tr>
       <tr><td>GET/POST/DELETE</td><td><code>/favorites…</code></td><td>Favorites + progress.</td></tr>
-      <tr><td>GET/POST/DELETE</td><td><code>/watch</code></td><td>Anime watch history (continue watching / resume).</td></tr>
-      <tr><td>GET/POST</td><td><code>/extensions/repo|installed|repos|install|uninstall</code></td><td>Extension manager (installed list + repo URLs persisted in the database).</td></tr>
+      <tr><td>GET/POST/DELETE</td><td><code>/library…</code></td><td>Library entries + categories.</td></tr>
+      <tr><td>GET/POST/PUT/DELETE</td><td><code>/categories…</code></td><td>Anime &amp; Manga categories.</td></tr>
+      <tr><td>GET/POST/DELETE</td><td><code>/watch</code> · <code>/history/read</code></td><td>Anime watch &amp; manga reading history.</td></tr>
+      <tr><td>GET/POST</td><td><code>/extensions/repo|installed|repos|install|uninstall|sources/toggle</code></td><td>Extension manager &amp; source visibility toggles.</td></tr>
     </table>
     <pre><span class="c"># Health</span>
 curl http://localhost:4567/api/v1/health
@@ -416,7 +418,7 @@ cp lang/en.json lang/fr.json
     </ul>
     <h3>Quick start (desktop / JAR)</h3>
     <p><code>java -jar miwayomi-all.jar</code> (from the
-    <a href="https://github.com/miwayomi/miwayomi/releases">Releases</a> page) just works:
+    <a href="https://github.com/FatVenom/miwayomi-fork/releases">Releases</a> page) just works:
     it picks a <b>free port</b>, starts and opens your default browser. The launcher
     <code>./miwayomi</code> / <code>miwayomi.bat</code> opens a <b>dedicated app window</b>
     (Chrome/Edge <code>--app</code>) and stops the server when you close it.</p>
@@ -441,7 +443,7 @@ cp lang/en.json lang/fr.json
     <h3>Docker (recommended for servers / VPS)</h3>
     <pre>docker compose up -d      <span class="c"># builds miwayomi + FlareSolverr (from source, in a venv)</span></pre>
     <p>WebUI/API on <code>http://localhost:4567</code>, FlareSolverr on <code>http://localhost:8191</code>; persistent data (SQLite, extensions, cookies) lives in the named volume <code>miwayomi-data</code>. The <code>Dockerfile</code> builds the fat JAR with a JDK stage and runs it with a slim <b>JRE</b> (no JDK, no browser). FlareSolverr is built from source inside a Python <b>virtualenv</b> (<code>docker/flaresolverr.Dockerfile</code>) and bundles its own headless Chromium engine — required by FlareSolverr, not part of miwayomi. Tune JVM memory with the <code>JAVA_OPTS</code> env var; change the solver URL with <code>FLARESOLVERR_URL</code> (empty disables it).</p>
-    <p>Prebuilt images are published to <b>GHCR</b> on every push to <code>main</code> and on every release — multi-arch (<code>linux/amd64</code>, <code>linux/arm64</code>), no local build needed: <code>ghcr.io/miwayomi/miwayomi</code> and <code>ghcr.io/miwayomi/flaresolverr</code> (<code>latest</code>, plus version tags like <code>0.3.0</code>). Run the app image alone: <code>docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/miwayomi/miwayomi:latest</code>.</p>
+    <p>Prebuilt images are published to <b>GHCR</b> on every push to <code>main</code> and on every release — multi-arch (<code>linux/amd64</code>, <code>linux/arm64</code>), no local build needed: <code>ghcr.io/fatvenom/miwayomi</code> and <code>ghcr.io/miwayomi/flaresolverr</code> (<code>latest</code>, plus version tags like <code>1.2</code>). Run the app image alone: <code>docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/fatvenom/miwayomi:latest</code>.</p>
     <h3>Dev mode</h3>
     <pre>./gradlew :server:run --args="--data ./data --port 4567 --flaresolverr http://127.0.0.1:8191"</pre>
     <h3>CLI options</h3>
@@ -519,7 +521,10 @@ cp lang/en.json lang/fr.json
       <tr><th>Store</th><th>What it holds</th></tr>
       <tr><td><code>kv_store</code></td><td>Key-value settings (including resolved hosts <code>cf_ua_*</code> and your repository URLs <code>user_repos</code>).</td></tr>
       <tr><td><code>cookies</code></td><td>Cloudflare and site cookies, persisted across restarts.</td></tr>
-      <tr><td><code>favorites</code></td><td>Favorites + last-read chapter per entry.</td></tr>
+      <tr><td><code>favorites</code></td><td>Favorites (quick access) + last-read chapter per entry.</td></tr>
+      <tr><td><code>library</code> / <code>library_categories</code></td><td>Library entries and category assignments.</td></tr>
+      <tr><td><code>categories</code></td><td>Custom Anime &amp; Manga categories.</td></tr>
+      <tr><td><code>read_history</code></td><td>Manga chapter reading history.</td></tr>
       <tr><td><code>watch_history</code></td><td>Anime watch progress per episode (resume position, duration, episode number).</td></tr>
       <tr><td><code>extensions</code></td><td>Installed extensions (package, name, version, files, install time).</td></tr>
     </table>
@@ -563,7 +568,7 @@ cp lang/en.json lang/fr.json
     <h2 id="legal">Legal notice &amp; disclaimer</h2>
     <p>miwayomi is an <b>execution engine</b>, not a content service.</p>
     <ul>
-      <li><b>No content, no distribution.</b> miwayomi does not create, host, store, index, link to, distribute, or recommend any content, media, source, or extension repository. It ships no content itself; the built-in demo source is fully offline.</li>
+      <li><b>No content, no distribution.</b> miwayomi does not create, host, store, index, link to, distribute, or recommend any content, media, source, or extension repository. It ships no content itself.</li>
       <li><b>Third-party extensions.</b> Extensions in the Tachiyomi/Aniyomi format are third-party software written and distributed by their own authors. miwayomi merely loads and runs them at the user's request. Their behavior and the sites they interact with are the sole responsibility of their authors and of the user who installs them.</li>
       <li><b>User responsibility.</b> You are solely responsible for the extensions you install and the content you access; for complying with the laws of your jurisdiction and the terms of service of any site you interact with; and for not using this software to infringe copyright, bypass access controls you are not authorized to bypass, or redistribute content you do not have rights to.</li>
       <li><b>No affiliation.</b> miwayomi is not affiliated with, endorsed by, sponsored by, or a fork of Tachiyomi, Aniyomi, or any related project. Its design is inspired by the Tachiyomi/Aniyomi open-source ecosystem, and portions of their source APIs are reused under Apache-2.0 — see <code>NOTICE-ANIYOMI.md</code> for attribution.</li>

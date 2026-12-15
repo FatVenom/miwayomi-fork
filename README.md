@@ -7,15 +7,15 @@
 A lightweight server (Ktor, **JVM 21**) that loads **catalog extensions in the Tachiyomi/Aniyomi format** (APK) directly on your computer and exposes them as a **REST API + WebUI** — manga **and** anime, with HLS/DASH streaming, automatic Cloudflare solving via FlareSolverr, and a multilingual interface.
 
 <p align="center">
-  <a href="https://github.com/miwayomi/miwayomi/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/miwayomi/miwayomi?color=blue&label=release"></a>
+  <a href="https://github.com/FatVenom/miwayomi-fork/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/FatVenom/miwayomi-fork?color=blue&label=release"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue"></a>
   <img alt="Java" src="https://img.shields.io/badge/Java-21-orange">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-purple">
-  <a href="https://github.com/miwayomi/miwayomi/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/miwayomi/miwayomi"></a>
-  <a href="https://github.com/miwayomi/miwayomi/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/miwayomi/miwayomi"></a>
-  <a href="https://github.com/miwayomi/miwayomi/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/miwayomi/miwayomi"></a>
-  <a href="https://github.com/miwayomi/miwayomi/pulls"><img alt="GitHub pull requests" src="https://img.shields.io/github/issues-pr/miwayomi/miwayomi"></a>
-  <a href="https://github.com/miwayomi/miwayomi/graphs/contributors"><img alt="GitHub contributors" src="https://img.shields.io/github/contributors/miwayomi/miwayomi"></a>
+  <a href="https://github.com/FatVenom/miwayomi-fork/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/FatVenom/miwayomi-fork"></a>
+  <a href="https://github.com/FatVenom/miwayomi-fork/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/FatVenom/miwayomi-fork"></a>
+  <a href="https://github.com/FatVenom/miwayomi-fork/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/FatVenom/miwayomi-fork"></a>
+  <a href="https://github.com/FatVenom/miwayomi-fork/pulls"><img alt="GitHub pull requests" src="https://img.shields.io/github/issues-pr/FatVenom/miwayomi-fork"></a>
+  <a href="https://github.com/FatVenom/miwayomi-fork/graphs/contributors"><img alt="GitHub contributors" src="https://img.shields.io/github/contributors/FatVenom/miwayomi-fork"></a>
 </p>
 
 > **⚠️ Legal note:** miwayomi is an **execution engine**. It does not distribute, host, or recommend any content or specific sources. Each extension is third-party software and is responsible for what it does; miwayomi only runs them and exposes their catalog interface. See the full [Legal disclaimer](#legal-disclaimer).
@@ -56,19 +56,19 @@ A lightweight server (Ktor, **JVM 21**) that loads **catalog extensions in the T
 
 ## Features
 
-- **Loads APK extensions from the Tachiyomi/Aniyomi ecosystem** on the JVM (dex → jar with `dex2jar`, classes loaded with a child-first `ClassLoader`). Converted bytecode is **auto-repaired on first load** (`JarFixer`: `<init>` owner mismatches, missing `StackMapTable` frames, enum `<clinit>`, and abstract `ContinuationImpl` allocations), and extensions whose repository publishes a clean desktop **JVM jar** use it directly instead of being converted.
-- **Manga**: catalog, search, details, chapters, pages, and image proxy.
+- **Loads APK extensions from the Tachiyomi/Aniyomi ecosystem** on the JVM (dex → jar with `dex2jar`, classes loaded with a child-first `ClassLoader`). Supports modern `getMangaUpdate` / `getAnimeEpisodeUpdate` APIs, auto-repairs converted bytecode on first load (`JarFixer` v6: `<init>` owner mismatches, missing `StackMapTable` frames, enum `<clinit>`, phantom `Object` `ASTORE`/`ALOAD` serializers, and abstract `ContinuationImpl` allocations), and uses clean desktop **JVM jars** directly when a repository publishes them.
+- **Manga**: catalog, search, details, chapters, pages, reading history, and image proxy.
 - **Anime**: catalog, details, episodes, video extraction, and **playback of every format**: HLS (hls.js + `/hls` proxy), **DASH .mpd** (dash.js + `/dash`/`/dashseg` proxy with manifest rewriting), external subtitle tracks, and direct MP4/WebM.
 - **Chunked streaming** (does not load large files into RAM) and **full MIME support** (video, audio, subtitles, playlists, and images) even when the CDN sends `application/octet-stream`.
 - **Authentication front screen**: built-in setup & sign-in UI (`login.html`) with PBKDF2-SHA256 passwords, signed `HttpOnly` session cookies, login rate limiting, optional HTTP Basic Auth, and Settings account controls (disable with `--no-auth` or `MIWAYOMI_NO_AUTH=1`).
 - **Cloudflare solving via FlareSolverr** (client `/v1` + interceptor): challenges are solved automatically by FlareSolverr, and the resulting cookies (`cf_clearance`) plus resolved hosts are cached in SQLite for fast reuse.
-- **SQLite persistence**: Cloudflare cookies and resolved hosts survive restarts; also favorites, reading progress, anime watch history, installed extensions, and your repository URLs.
+- **SQLite persistence**: Cloudflare cookies and resolved hosts survive restarts; also favorites, library entries, custom Anime/Manga categories, manga reading history, anime watch history, per-source visibility toggles, installed extensions, and your repository URLs.
 - **Source settings via API**: exposes the preferences each extension declares (language, quality, domain, ...).
+- **Browse, Categories, Library & History**: dedicated **Browse** screen grouped alphabetically by language with multi-select language filtering and per-source enable/disable switches; **Favorites** as quick access separated from **Library + custom categories** (managed in Settings → Categories); and a unified **History** view for watched anime and read manga.
 - **Anime player with history**: invert episode order (newest/oldest), auto-play the next episode, auto-select the best video source, and a **"Continue watching"** home row that resumes exactly where you left off (progress stored in SQLite).
 - **AniList sync (optional)**: connect your own AniList account from Settings to push your watched-episode progress automatically.
-- **Extension manager** in the WebUI: install/uninstall from any repository, with status and per-extension grouping; installed extensions and your repository URLs are saved in the database and restored on every start.
+- **Extension manager** in the WebUI: Installed / Repositories tabs, extension info modal, inline source configuration (`⚙`), source visibility checkboxes, and quick uninstall (`🗑`) with confirmation; installed extensions and repository URLs are saved in SQLite and restored on every start.
 - **Multilingual WebUI**: one JSON file per language in `lang/` (add a file to add a language).
-- Offline built-in demo source (no network, no configuration) for testing the pipeline.
 
 ## Requirements
 
@@ -88,7 +88,7 @@ miwayomi.bat    # Windows (double-click)
 
 ### 2. Plain JAR (any OS)
 
-Download the cross-platform JAR from the [Releases](https://github.com/miwayomi/miwayomi/releases) page (you only need **JDK 21**) and run it — the port is optional (it picks a free one) and it opens your default browser with the real URL:
+Download the cross-platform JAR from the [Releases](https://github.com/FatVenom/miwayomi-fork/releases) page (you only need **JDK 21**) and run it — the port is optional (it picks a free one) and it opens your default browser with the real URL:
 
 ```bash
 java -jar miwayomi-all.jar
@@ -120,12 +120,12 @@ docker compose up -d      # builds miwayomi + FlareSolverr (from source, in a ve
 
 The `Dockerfile` builds the fat JAR in a JDK stage and runs it with a slim **JRE** (no JDK, no browser). FlareSolverr is built from source inside a Python **virtualenv** (`docker/flaresolverr.Dockerfile`); it bundles its own headless Chromium engine, which FlareSolverr needs to solve challenges — it is not part of the miwayomi image. Tune JVM memory with the `JAVA_OPTS` env var and the FlareSolverr URL with `FLARESOLVERR_URL` (set it empty to disable).
 
-Prebuilt images are published to **GHCR** on every push to `main` and on every release — multi-arch (`linux/amd64`, `linux/arm64`), no local build needed: `ghcr.io/miwayomi/miwayomi` and `ghcr.io/miwayomi/flaresolverr` (`latest`, plus version tags like `0.3.0`). Run the app image alone (point `FLARESOLVERR_URL` at your solver, or set it empty to disable solving):
+Prebuilt images can also be built from source (see [BUILDING.md](BUILDING.md)) or pulled from GHCR when published (`ghcr.io/fatvenom/miwayomi` and `ghcr.io/miwayomi/flaresolverr`). Run the app image alone (point `FLARESOLVERR_URL` at your solver, or set it empty to disable solving):
 
 ```bash
 docker run -d --name miwayomi -p 4567:4567 -v miwayomi-data:/data \
   -e FLARESOLVERR_URL=http://127.0.0.1:8191 \
-  ghcr.io/miwayomi/miwayomi:latest
+  ghcr.io/fatvenom/miwayomi:latest
 ```
 
 ### Windows installer
@@ -293,12 +293,17 @@ How it works internally:
 | `GET /api/v1/extensions/installed` | List locally installed extensions (restored from the database) |
 | `GET /api/v1/extensions/repos` · `POST /api/v1/extensions/repos` `{repos:[...]}` | Load / save the user's repository URLs (persisted in the database) |
 | `POST /api/v1/extensions/install` `{repoUrl, apk}` · `POST /api/v1/extensions/uninstall` `{pkg}` | Install / uninstall an extension (registered in the database) |
+| `POST /api/v1/extensions/sources/toggle` `{sourceId\|sourceIds, enabled}` | Enable / disable source visibility in Browse |
 | `GET /api/v1/sources/{id}/prefs` · `POST /api/v1/sources/{id}/prefs` | Read / save source preferences |
-| `GET /api/v1/favorites` · `POST /api/v1/favorites` · `DELETE /api/v1/favorites?sourceId=&url=` | Favorites |
+| `GET /api/v1/favorites` · `POST /api/v1/favorites` · `DELETE /api/v1/favorites?sourceId=&url=` | Favorites (quick access) |
 | `GET /api/v1/favorites/check?sourceId=&url=` · `POST /api/v1/favorites/progress` | Favorite status and reading progress |
+| `GET /api/v1/library` · `POST /api/v1/library` · `DELETE /api/v1/library?sourceId=&url=` | Library entries and category assignments |
+| `GET /api/v1/library/check?sourceId=&url=` · `POST /api/v1/library/categories` · `POST /api/v1/library/progress` | Library status, categories, and reading progress |
+| `GET /api/v1/categories` · `POST /api/v1/categories` · `PUT/DELETE /api/v1/categories/{id}` | Manage Anime and Manga categories |
 | `GET /api/v1/watch` | Anime watch history ("Continue watching") |
 | `POST /api/v1/watch` | Save/update anime watch progress |
 | `DELETE /api/v1/watch?sourceId=&animeUrl=&epUrl=` | Remove a watch-history entry |
+| `GET /api/v1/history/read` · `POST /api/v1/history/read` · `DELETE /api/v1/history/read?sourceId=&mangaUrl=&chapterUrl=` | Manga reading history |
 
 ## How it works
 
@@ -382,7 +387,7 @@ See [NOTICE-ANIYOMI.md](NOTICE-ANIYOMI.md): `source-api` and `core-common` are a
 
 miwayomi is an **execution engine**, not a content service. Please read this carefully.
 
-**No content, no distribution.** miwayomi does not create, host, store, index, link to, distribute, or recommend any content, media, source, or extension repository. It ships no content itself. The built-in demo source is fully offline and returns no real data.
+**No content, no distribution.** miwayomi does not create, host, store, index, link to, distribute, or recommend any content, media, source, or extension repository. It ships no content itself.
 
 **Third-party extensions.** Extensions in the Tachiyomi/Aniyomi format are third-party software, written, maintained, and distributed by their own authors. miwayomi merely loads and runs them at the request of the user and exposes their catalog interface. The behavior of each extension and the sites it interacts with are the sole responsibility of that extension's author and of the user who installs it.
 

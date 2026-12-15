@@ -14,6 +14,7 @@
     <button class="nav-link" data-nav="home" onclick="goHome()" data-i18n="nav.home">Home</button>
     <button class="nav-link" data-nav="manga" onclick="goBrowse('manga')" data-i18n="nav.manga">Manga</button>
     <button class="nav-link" data-nav="anime" onclick="goBrowse('anime')" data-i18n="nav.anime">Anime</button>
+    <button class="nav-link" data-nav="browse" onclick="showBrowse()" data-i18n="nav.browse">Browse</button>
     <button class="nav-link" data-nav="favorites" onclick="showFavorites()" data-i18n="nav.favorites">Favorites</button>
     <a class="nav-link" href="/docs.html" data-i18n="docs.title">Docs</a>
   </nav>
@@ -34,7 +35,7 @@
 <div class="app">
   <aside class="sidebar" id="sources">
     <div class="sidebar-filters">
-      <input id="srcFilter" type="text" placeholder="Filter sources..." oninput="renderSources()">
+      <input id="srcFilter" type="text" placeholder="Filter categories..." oninput="renderSources()">
       <div class="type-tabs">
         <button class="type-tab active" data-type="all" onclick="setTypeFilter('all')" data-i18n="nav.all">All</button>
         <button class="type-tab" data-type="manga" onclick="setTypeFilter('manga')" data-i18n="nav.manga">Manga</button>

@@ -9,6 +9,7 @@ data class SourceDto(
     val lang: String,
     val type: String,
     val pkg: String? = null,
+    val enabled: Boolean = true,
 )
 
 @Serializable

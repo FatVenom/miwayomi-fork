@@ -11,9 +11,11 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import okhttp3.Headers
 
-fun MangaSource.toDto(pkg: String? = null): SourceDto = SourceDto(id = id.toString(), name = name, lang = lang, type = "manga", pkg = pkg)
+fun MangaSource.toDto(pkg: String? = null, enabled: Boolean = true): SourceDto =
+    SourceDto(id = id.toString(), name = name, lang = lang, type = "manga", pkg = pkg, enabled = enabled)
 
-fun AnimeSource.toDto(pkg: String? = null): SourceDto = SourceDto(id = id.toString(), name = name, lang = lang, type = "anime", pkg = pkg)
+fun AnimeSource.toDto(pkg: String? = null, enabled: Boolean = true): SourceDto =
+    SourceDto(id = id.toString(), name = name, lang = lang, type = "anime", pkg = pkg, enabled = enabled)
 
 fun SManga.toDto(): MangaDto = MangaDto(
     url = url,

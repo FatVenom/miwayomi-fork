@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.animesource
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import eu.kanade.tachiyomi.animesource.model.AnimeRelation
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
@@ -42,6 +43,11 @@ interface AnimeSource {
         fetchDetails: Boolean,
         fetchSeasons: Boolean,
     ): SAnimeSeasonUpdate
+
+    val supportsRelatedAnime: Boolean
+        get() = false
+
+    suspend fun getRelatedAnimeList(anime: SAnime): List<AnimeRelation> = throw UnsupportedOperationException()
 
     suspend fun getHosterList(episode: SEpisode): List<Hoster> = throw IllegalStateException("Not used")
 

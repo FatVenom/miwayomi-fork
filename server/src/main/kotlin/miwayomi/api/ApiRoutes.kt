@@ -1,6 +1,8 @@
 package miwayomi.api
 
+import android.compat.CompatRuntime
 import eu.kanade.tachiyomi.network.CloudflareChallengeException
+import eu.kanade.tachiyomi.network.SqliteStore
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
@@ -21,10 +23,12 @@ import miwayomi.source.AnimeSourceManager
 import miwayomi.source.MangaSourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.File
 
 fun Application.registerApi() {
     val mangaSources = Injekt.get<MangaSourceManager>()
     val animeSources = Injekt.get<AnimeSourceManager>()
+    val store = SqliteStore(File(CompatRuntime.cacheDir, "miwayomi.db"))
 
     install(ContentNegotiation) {
         json(Json { ignoreUnknownKeys = true; explicitNulls = false })
@@ -75,10 +79,11 @@ fun Application.registerApi() {
 
         get("/api/v1/sources") {
             val extensionManager = Injekt.get<ExtensionManager>()
+            val disabled = store.disabledSourcesGet()
             call.respond(
                 SourcesListDto(
-                    manga = mangaSources.all().map { it.toDto(extensionManager.pkgOf(it.id)) },
-                    anime = animeSources.all().map { it.toDto(extensionManager.pkgOf(it.id)) },
+                    manga = mangaSources.all().map { it.toDto(extensionManager.pkgOf(it.id), enabled = !disabled.contains(it.id.toString())) },
+                    anime = animeSources.all().map { it.toDto(extensionManager.pkgOf(it.id), enabled = !disabled.contains(it.id.toString())) },
                 ),
             )
         }

@@ -32,7 +32,7 @@ import java.util.jar.JarOutputStream
 object JarFixer {
 
     private const val OLD_FIX_MARKER = "META-INF/miwayomi-jarfixed"
-    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed-v5"
+    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed-v6"
 
     /** True if [jar] was already processed by [fixStackmapFrames]. */
     fun isFixed(jar: File): Boolean = try {
@@ -700,6 +700,7 @@ object JarFixer {
                         val target = when (use) {
                             is FieldInsnNode -> if (use.opcode == Opcodes.PUTFIELD || use.opcode == Opcodes.PUTSTATIC) objTypeOf(use.desc) else null
                             is MethodInsnNode -> Type.getArgumentTypes(use.desc).lastOrNull()?.let { objTypeOf(it.descriptor) }
+                            is VarInsnNode -> if (use.opcode == Opcodes.ASTORE) findDirectStoredTarget(insns, use.`var`, k3 + 1) else null
                             else -> null
                         }
                         if (target != null && target != "java/lang/Object") {
@@ -1027,6 +1028,26 @@ object JarFixer {
 
     private fun objTypeOf(desc: String): String? =
         if (desc.length > 2 && desc.startsWith("L") && desc.endsWith(";")) desc.substring(1, desc.length - 1) else null
+
+    private fun findDirectStoredTarget(insns: InsnList, slot: Int, start: Int): String? {
+        var j = start
+        while (j < insns.size()) {
+            val n = insns[j]
+            if (n is VarInsnNode && n.opcode == Opcodes.ASTORE && n.`var` == slot) return null
+            if (n is VarInsnNode && n.opcode == Opcodes.ALOAD && n.`var` == slot) {
+                var k = j + 1
+                while (k < insns.size() && (insns[k] is LabelNode || insns[k] is LineNumberNode || insns[k] is FrameNode)) k++
+                val next = if (k < insns.size()) insns[k] else null
+                return when (next) {
+                    is FieldInsnNode -> if (next.opcode == Opcodes.PUTSTATIC || next.opcode == Opcodes.PUTFIELD) objTypeOf(next.desc) else null
+                    is TypeInsnNode -> if (next.opcode == Opcodes.CHECKCAST) next.desc else null
+                    else -> null
+                }
+            }
+            j++
+        }
+        return null
+    }
 
     private fun findStoreType(insns: InsnList, slot: Int, start: Int): String? {
         var j = start

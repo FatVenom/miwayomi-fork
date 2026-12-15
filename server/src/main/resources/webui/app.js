@@ -3,6 +3,8 @@ const api = "/api/v1";
 
 let state = {
   sources: { manga: [], anime: [] },
+  categories: { anime: [], manga: [] },
+  activeCategory: null,
   activeSource: null,
   detail: null,
   typeFilter: "all",
@@ -157,11 +159,28 @@ async function loadChapterThumb(img) {
   } catch (e) { }
 }
 
-/* ---------------- Sidebar ---------------- */
+/* ---------------- Sidebar & Navigation ---------------- */
+
+function enabledSources(type) {
+  return ((state.sources && state.sources[type]) || []).filter((s) => s.enabled !== false);
+}
 
 async function loadSources() {
   const data = await getJSON(`${api}/sources`);
   state.sources = data;
+  if (state.currentView === "browseHome") renderBrowseScreen();
+}
+
+async function loadCategories() {
+  try {
+    const data = await getJSON(`${api}/categories`);
+    state.categories = {
+      anime: Array.isArray(data.anime) ? data.anime : [],
+      manga: Array.isArray(data.manga) ? data.manga : [],
+    };
+  } catch (e) {
+    state.categories = { anime: [], manga: [] };
+  }
   renderSources();
 }
 
@@ -178,153 +197,364 @@ function renderSources() {
   const q = ($("#srcFilter")?.value || "").trim().toLowerCase();
 
   const favBtn = document.createElement("div");
-  favBtn.className = "source-item";
+  favBtn.className = "source-item" + (state.currentView === "favorites" ? " active" : "");
   favBtn.innerHTML = `<span class="badge fav">★</span> ${escapeHtml(t("nav.favorites"))}`;
   favBtn.onclick = () => showFavorites();
   list.appendChild(favBtn);
 
+  const histBtn = document.createElement("div");
+  histBtn.className = "source-item" + (state.currentView === "history" ? " active" : "");
+  histBtn.innerHTML = `<span class="badge">🕒</span> ${escapeHtml(t("nav.history"))}`;
+  histBtn.onclick = () => showHistory();
+  list.appendChild(histBtn);
+
   const groups = [
-    ["manga", t("nav.manga"), state.sources.manga],
-    ["anime", t("nav.anime"), state.sources.anime],
+    ["anime", t("nav.anime"), state.categories?.anime || []],
+    ["manga", t("nav.manga"), state.categories?.manga || []],
   ];
-  for (const [type, label, srcs] of groups) {
+  for (const [type, label, cats] of groups) {
     if (state.typeFilter !== "all" && state.typeFilter !== type) continue;
-    if (!srcs || srcs.length === 0) continue;
-    let shown = srcs;
-    if (q) shown = srcs.filter((s) => (s.name + " " + (s.pkg || "")).toLowerCase().includes(q));
-    if (shown.length === 0) continue;
+    const shown = q ? cats.filter((c) => (c.name || "").toLowerCase().includes(q)) : cats;
 
     const title = document.createElement("div");
     title.className = "group-title";
     title.textContent = label;
     list.appendChild(title);
 
-    const byPkg = new Map();
-    for (const s of shown) {
-      const k = s.pkg || "";
-      if (!byPkg.has(k)) byPkg.set(k, []);
-      byPkg.get(k).push(s);
+    if (!shown.length) {
+      if (!q) {
+        const hint = document.createElement("div");
+        hint.className = "source-item";
+        hint.style.color = "var(--muted)";
+        hint.style.fontSize = "12px";
+        hint.textContent = t("cat.empty");
+        hint.onclick = () => openCategoriesScreen(type);
+        list.appendChild(hint);
+      }
+      continue;
     }
-    for (const [pkg, sarr] of byPkg) {
-      if (!pkg) {
-        for (const s of sarr) appendSourceFlat(list, type, s, "");
-        continue;
-      }
-      const uniq = new Map();
-      for (const s of sarr) {
-        const n = s.name;
-        if (!uniq.has(n)) uniq.set(n, []);
-        uniq.get(n).push(s);
-      }
-      if (uniq.size === 1) {
-        const s = sarr[0];
-        const extra = sarr.length > 1 ? ` (${sarr.length})` : "";
-        appendSourceFlat(list, type, s, extra);
-        continue;
-      }
-      const g = document.createElement("div");
-      g.className = "source-group";
-      g.innerHTML = `<span class="badge ${type}">${type}</span> <span class="sg-name">${escapeHtml(extGroupLabel(pkg, uniq))}</span> <span class="sg-count">${sarr.length}</span> <span class="sg-chevron">▸</span>`;
-      const sub = document.createElement("div");
-      sub.className = "source-group-sub";
-      sub.style.display = "none";
-      let containsActive = false;
-      for (const [name, arr] of uniq) {
-        const row = document.createElement("div");
-        const isActive = arr.some((x) => x.id === state.activeSource?.id);
-        if (isActive) containsActive = true;
-        row.className = "source-item sub" + (isActive ? " active" : "");
-        row.innerHTML = `${escapeHtml(name)}${arr.length > 1 ? ` <span class="sg-count">${arr.length}</span>` : ""}`;
-        row.onclick = (e) => { e.stopPropagation(); openSource(arr[0]); };
-        sub.appendChild(row);
-      }
-      if (containsActive) {
-        sub.style.display = "block";
-        g.classList.add("open");
-        g.querySelector(".sg-chevron").textContent = "▾";
-      }
-      g.onclick = () => {
-        const open = sub.style.display !== "none";
-        sub.style.display = open ? "none" : "block";
-        g.classList.toggle("open", !open);
-        g.querySelector(".sg-chevron").textContent = open ? "▸" : "▾";
-      };
-      list.appendChild(g);
-      list.appendChild(sub);
+
+    for (const c of shown) {
+      const isAct = state.currentView === "category" && state.activeCategory && state.activeCategory.id === c.id;
+      const el = document.createElement("div");
+      el.className = "source-item" + (isAct ? " active" : "");
+      el.innerHTML = `<span class="badge ${type}">${type}</span> ${escapeHtml(c.name)}`;
+      el.onclick = () => showCategory(type, c);
+      list.appendChild(el);
     }
   }
 }
 
-function appendSourceFlat(list, type, s, suffix) {
-  const el = document.createElement("div");
-  el.className = "source-item" + (state.activeSource?.id === s.id ? " active" : "");
-  el.innerHTML = `<span class="badge ${type}">${type}</span> ${escapeHtml(s.name)}${escapeHtml(suffix)}`;
-  el.onclick = () => openSource(s);
-  list.appendChild(el);
-}
-
-function extGroupLabel(pkg, uniq) {
-  const names = [...uniq.keys()];
-  if (names.length >= 2) {
-    let lcp = names[0];
-    for (const n of names.slice(1)) {
-      let i = 0;
-      while (i < lcp.length && i < n.length && lcp[i] === n[i]) i++;
-      lcp = lcp.slice(0, i);
-    }
-    lcp = lcp.trim();
-    if (lcp.length >= 2) return lcp;
-  }
-  const short = (pkg.split(".").pop() || pkg).replace(/[_-]+/g, " ");
-  return short.charAt(0).toUpperCase() + short.slice(1);
-}
-
-/* ---------------- Home ---------------- */
+/* ---------------- Home / Library / Browse / History ---------------- */
 
 async function goHome() {
+  state.activeCategory = null;
   setNav("home");
   renderHome();
 }
 
 async function goBrowse(type) {
+  state.activeCategory = null;
   setNav(type);
   setTypeFilter(type);
-  renderHome();
+  renderTypeLibrary(type);
 }
 
 async function renderHome() {
   state.currentView = "home";
+  state.activeCategory = null;
+  renderSources();
   const main = $("#content");
-  const manga = state.sources.manga || [];
-  const anime = state.sources.anime || [];
   const hero = `
     <div class="hero">
       <div class="hero-bg" style="background-image:radial-gradient(700px 380px at 20% 10%, #f4752133, transparent 60%)"></div>
       <div class="hero-body">
         <h1>miwayomi</h1>
         <p>${escapeHtml(t("empty.text"))}</p>
-        <div style="display:flex;gap:10px">
-          <button class="btn-primary" onclick="goBrowse('manga')">${escapeHtml(t("nav.manga"))}</button>
-          <button class="btn-primary" onclick="goBrowse('anime')">${escapeHtml(t("nav.anime"))}</button>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn-primary" onclick="showBrowse()">${escapeHtml(t("nav.browse"))}</button>
+          <button onclick="showFavorites()">${escapeHtml(t("nav.favorites"))}</button>
+          <button onclick="showHistory()">${escapeHtml(t("nav.history"))}</button>
         </div>
       </div>
     </div>`;
   let html = hero;
-  const watch = await listWatch();
-  if (watch.length) html += rowWrap(t("player.continueWatching"), watch.map((w) => watchCard(w)).join(""));
-  if (manga.length && (state.typeFilter === "all" || state.typeFilter === "manga")) {
-    html += rowWrap(t("nav.manga"), manga.map((s) => sourceCard(s)).join(""));
-  }
-  if (anime.length && (state.typeFilter === "all" || state.typeFilter === "anime")) {
-    html += rowWrap(t("nav.anime"), anime.map((s) => sourceCard(s)).join(""));
-  }
   try {
-    const favs = await getJSON(`${api}/favorites`);
-    if (favs && favs.length) {
-      html += rowWrap(t("nav.favorites"), favs.map((f) => favCard(f)).join(""));
+    const lib = await getJSON(`${api}/library`);
+    if (lib && lib.length) {
+      for (const type of ["anime", "manga"]) {
+        if (state.typeFilter !== "all" && state.typeFilter !== type) continue;
+        const tItems = lib.filter((f) => f.type === type);
+        if (!tItems.length) continue;
+        const cats = state.categories?.[type] || [];
+        if (cats.length) {
+          for (const c of cats) {
+            const cItems = tItems.filter((f) => (f.categories || []).includes(c.id));
+            if (cItems.length) html += rowWrap(`${t("nav." + type)} · ${c.name}`, cItems.map((f) => libCard(f)).join(""));
+          }
+          const uncat = tItems.filter((f) => !(f.categories || []).some((id) => cats.some((c) => c.id === id)));
+          if (uncat.length) html += rowWrap(t("nav." + type), uncat.map((f) => libCard(f)).join(""));
+        } else {
+          html += rowWrap(t("nav." + type), tItems.map((f) => libCard(f)).join(""));
+        }
+      }
     }
   } catch (e) { }
   main.innerHTML = html;
+}
+
+async function renderTypeLibrary(type) {
+  state.currentView = type;
+  renderSources();
+  const main = $("#content");
+  main.innerHTML = `<div class="loading">${escapeHtml(t("common.loading"))}</div>`;
+  const cats = state.categories?.[type] || [];
+  let items = [];
+  try { items = (await getJSON(`${api}/library`)).filter((f) => f.type === type); } catch (e) { }
+
+  let html = `
+    <div class="ext-head">
+      <h2>${escapeHtml(t("nav." + type))}</h2>
+      <div style="display:flex;gap:8px">
+        <button onclick="openCategoriesScreen('${type}')">${escapeHtml(t("cat.manage"))}</button>
+        <button class="btn-primary" onclick="showBrowse('${type}')">${escapeHtml(t("nav.browse"))}</button>
+      </div>
+    </div>`;
+
+  if (cats.length) {
+    for (const c of cats) {
+      const cItems = items.filter((f) => (f.categories || []).includes(c.id));
+      if (cItems.length) html += rowWrap(c.name, cItems.map((f) => libCard(f)).join(""));
+    }
+    const uncat = items.filter((f) => !(f.categories || []).some((id) => cats.some((c) => c.id === id)));
+    if (uncat.length) html += rowWrap(t("nav." + type), uncat.map((f) => libCard(f)).join(""));
+    if (!items.length) html += `<div class="empty"><h2>${escapeHtml(t("lib.emptyTitle"))}</h2><p>${escapeHtml(t("lib.emptyText"))}</p></div>`;
+  } else if (items.length) {
+    html += rowWrap(t("nav." + type), items.map((f) => libCard(f)).join(""));
+  } else {
+    html += `<div class="empty"><h2>${escapeHtml(t("lib.emptyTitle"))}</h2><p>${escapeHtml(t("lib.emptyText"))}</p></div>`;
+  }
+  main.innerHTML = html;
+}
+
+async function showCategory(type, cat) {
+  state.currentView = "category";
+  state.activeCategory = cat;
+  setNav(type);
+  renderSources();
+  const main = $("#content");
+  main.innerHTML = `<div class="loading">${escapeHtml(t("common.loading"))}</div>`;
+  try {
+    const lib = await getJSON(`${api}/library`);
+    const items = (lib || []).filter((f) => f.type === type && (f.categories || []).includes(cat.id));
+    main.innerHTML = `
+      <div class="ext-head">
+        <h2>${escapeHtml(t("nav." + type))} · ${escapeHtml(cat.name)}</h2>
+        <button onclick="openCategoriesScreen('${type}')">${escapeHtml(t("cat.manage"))}</button>
+      </div>` +
+      (items.length
+        ? `<div class="row-scroll">${items.map((f) => libCard(f, cat)).join("")}</div>`
+        : `<div class="empty"><p>${escapeHtml(t("cat.emptyItems", cat.name))}</p></div>`);
+  } catch (e) {
+    main.innerHTML = `<div class="error">${escapeHtml(t("common.error", e.message))}</div>`;
+  }
+}
+
+const BROWSE_LANGS_KEY = "miwayomi.browseLangs";
+let browseTab = "all";
+
+function loadBrowseLangs() {
+  try {
+    const raw = localStorage.getItem(BROWSE_LANGS_KEY);
+    if (raw !== null) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return new Set(arr.map((x) => String(x).toLowerCase()));
+    }
+  } catch (_) { }
+  return new Set(["all", (currentLang() || "en").toLowerCase()]);
+}
+
+function saveBrowseLangs(set) {
+  try { localStorage.setItem(BROWSE_LANGS_KEY, JSON.stringify([...set])); } catch (_) { }
+}
+
+function langSortCmp(a, b) {
+  if (a === "all" && b !== "all") return -1;
+  if (b === "all" && a !== "all") return 1;
+  return langSectionTitle(a).localeCompare(langSectionTitle(b));
+}
+
+function langSectionTitle(code) {
+  const norm = (code || "all").toLowerCase();
+  if (norm === "all") return t("browse.multi");
+  return formatLangName(norm);
+}
+
+function showBrowse(filterType) {
+  closeModal();
+  destroyActivePlayers();
+  if (typeof filterType === "string") browseTab = filterType;
+  state.currentView = "browseHome";
+  state.activeCategory = null;
+  setNav("browse");
+  renderSources();
+  renderBrowseScreen();
+}
+
+function renderBrowseScreen() {
+  const main = $("#content");
+  if (!main) return;
+  const curSearch = $("#browseSearch")?.value || "";
+  main.innerHTML = `
+    <div class="ext-page" style="max-width:1100px">
+      <div class="ext-head">
+        <h2>${escapeHtml(t("browse.title"))}</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button onclick="openBrowseSourcesModal()">⚙ ${escapeHtml(t("browse.filterSources"))}</button>
+          <button class="btn-primary" onclick="openExtensions()">${escapeHtml(t("nav.extensions"))}</button>
+        </div>
+      </div>
+      <div class="ext-subtabs">
+        <button class="ext-subtab ${browseTab === "all" ? "active" : ""}" onclick="setBrowseTab('all')">${escapeHtml(t("nav.all"))}</button>
+        <button class="ext-subtab ${browseTab === "anime" ? "active" : ""}" onclick="setBrowseTab('anime')">${escapeHtml(t("nav.anime"))}</button>
+        <button class="ext-subtab ${browseTab === "manga" ? "active" : ""}" onclick="setBrowseTab('manga')">${escapeHtml(t("nav.manga"))}</button>
+      </div>
+      <div class="browse-bar">
+        <input id="browseSearch" type="text" value="${escapeHtml(curSearch)}" placeholder="${escapeHtml(t("browse.searchPh"))}" oninput="renderBrowseList()">
+      </div>
+      <div id="browseList"></div>
+    </div>`;
+  renderBrowseList();
+}
+
+function setBrowseTab(tab) {
+  browseTab = tab;
+  document.querySelectorAll(".ext-subtab").forEach((b) => {
+    const label = b.textContent;
+    b.classList.toggle("active",
+      (browseTab === "all" && label === t("nav.all")) ||
+      (browseTab === "anime" && label === t("nav.anime")) ||
+      (browseTab === "manga" && label === t("nav.manga")));
+  });
+  renderBrowseList();
+}
+
+function allSourcesForBrowseTab() {
+  const types = browseTab === "all" ? ["anime", "manga"] : [browseTab];
+  const out = [];
+  for (const type of types) {
+    for (const s of (state.sources[type] || [])) out.push(s);
+  }
+  return out;
+}
+
+function openBrowseSourcesModal() {
+  const box = $("#modalBox");
+  box.innerHTML = `
+    <h3>${escapeHtml(t("browse.sourcesTitle"))}</h3>
+    <div id="browseSourcesModalList" class="src-modal-list"></div>
+    <div class="pref-actions">
+      <button class="btn-primary" onclick="closeModal()">${escapeHtml(t("common.close"))}</button>
+    </div>`;
+  renderBrowseSourcesModalList();
+  openModal();
+}
+
+function renderBrowseSourcesModalList() {
+  const list = $("#browseSourcesModalList");
+  if (!list) return;
+  const srcs = allSourcesForBrowseTab();
+  if (!srcs.length) {
+    list.innerHTML = `<div class="empty">${escapeHtml(t("browse.empty"))}</div>`;
+    return;
+  }
+  const byLang = {};
+  for (const s of srcs) {
+    const code = (s.lang || "all").trim().toLowerCase() || "all";
+    (byLang[code] = byLang[code] || []).push(s);
+  }
+  const selLangs = loadBrowseLangs();
+  const langOrder = Object.keys(byLang).sort(langSortCmp);
+  list.innerHTML = langOrder.map((code) => {
+    const langOn = selLangs.has(code);
+    const items = byLang[code]
+      .slice()
+      .sort((a, b) => (a.name || "").localeCompare(b.name || ""))
+      .map((s) => `
+        <label class="src-pick-row">
+          <span class="src-pick-left">
+            <span class="src-pick-ico" style="background:${phColor(s.name || "?")}">${escapeHtml((s.name || "?").charAt(0).toUpperCase())}</span>
+            <span>${escapeHtml(s.name)}${browseTab === "all" ? ` <span class="badge ${escapeHtml(s.type)}" style="margin-left:6px">${escapeHtml(s.type)}</span>` : ""}</span>
+          </span>
+          <input type="checkbox" ${s.enabled !== false ? "checked" : ""} onchange="toggleBrowseSourceItem('${escapeHtml(s.type)}','${escapeHtml(s.id)}',this.checked)">
+        </label>`).join("");
+    return `
+      <div class="src-lang-head">
+        <span>${escapeHtml(langSectionTitle(code))}</span>
+        <label class="switch">
+          <input type="checkbox" ${langOn ? "checked" : ""} onchange="toggleBrowseLangModal('${escapeHtml(code)}', this.checked)">
+          <span class="slider"></span>
+        </label>
+      </div>
+      ${langOn ? items : ""}`;
+  }).join("");
+}
+
+function toggleBrowseLangModal(code, checked) {
+  const set = loadBrowseLangs();
+  const norm = code.toLowerCase();
+  if (checked) set.add(norm);
+  else set.delete(norm);
+  saveBrowseLangs(set);
+  renderBrowseSourcesModalList();
+  renderBrowseList();
+}
+
+async function toggleBrowseSourceItem(type, sourceId, enabled) {
+  const arr = (state.sources && state.sources[type]) || [];
+  const src = arr.find((x) => String(x.id) === String(sourceId));
+  if (src) src.enabled = enabled;
+  renderBrowseList();
+  try {
+    await fetch(`${api}/extensions/sources/toggle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceId: String(sourceId), enabled: Boolean(enabled) }),
+    });
+  } catch (e) { }
+}
+
+function renderBrowseList() {
+  const box = $("#browseList");
+  if (!box) return;
+  const q = ($("#browseSearch")?.value || "").trim().toLowerCase();
+  const sel = loadBrowseLangs();
+  const sections = [];
+  const types = browseTab === "all" ? ["anime", "manga"] : [browseTab];
+
+  for (const type of types) {
+    let srcs = enabledSources(type);
+    if (q) srcs = srcs.filter((s) => (s.name + " " + s.lang + " " + langSectionTitle(s.lang) + " " + (s.pkg || "")).toLowerCase().includes(q));
+    srcs = srcs.filter((s) => sel.has((s.lang || "all").trim().toLowerCase() || "all"));
+    if (!srcs.length) continue;
+
+    const byLang = {};
+    for (const s of srcs) {
+      const k = (s.lang || "all").trim().toLowerCase() || "all";
+      (byLang[k] = byLang[k] || []).push(s);
+    }
+    const langOrder = Object.keys(byLang).sort(langSortCmp);
+    for (const code of langOrder) {
+      const groupCards = byLang[code].map((s) => sourceCard(s)).join("");
+      const title = browseTab === "all"
+        ? `${t("nav." + type)} · ${langSectionTitle(code)}`
+        : langSectionTitle(code);
+      sections.push(rowWrap(title, groupCards));
+    }
+  }
+  box.innerHTML = sections.length
+    ? sections.join("")
+    : `<div class="empty"><p>${escapeHtml(t("browse.empty"))}</p></div>`;
 }
 
 function rowWrap(title, cards) {
@@ -349,9 +579,22 @@ function phColor(name) {
 }
 
 function openSourceFromCard(type, id) {
-  const list = type === "manga" ? state.sources.manga : state.sources.anime;
-  const s = (list || []).find((x) => String(x.id) === String(id));
+  const list = state.sources[type] || [];
+  const s = list.find((x) => String(x.id) === String(id));
   if (s) openSource(s);
+}
+
+function libCard(f, cat) {
+  const thumb = f.thumbnailUrl
+    ? `<img loading="lazy" src="/api/v1/proxy?sourceId=${f.sourceId}&url=${encodeURIComponent(f.thumbnailUrl)}">`
+    : `<div class="card-img-placeholder" style="background:#262631">${escapeHtml((f.title || "?").charAt(0).toUpperCase())}</div>`;
+  const catArg = cat ? `,${cat.id}` : "";
+  return `
+    <div class="card" onclick="openLibraryEntry('${f.sourceId}','${f.type}','${encodeURIComponent(f.url)}'${catArg})">
+      ${thumb}
+      <div class="card-title">${escapeHtml(f.title)}</div>
+      ${f.lastReadName ? `<div class="card-sub fav-progress">▶ ${escapeHtml(f.lastReadName)}</div>` : ""}
+    </div>`;
 }
 
 function favCard(f) {
@@ -369,7 +612,7 @@ function favCard(f) {
 /* ---------------- Browse (source) ---------------- */
 
 function openSource(source) {
-  navPush(() => { setNav("home"); renderHome(); });
+  navPush(() => showBrowse());
   renderBrowseView(source);
 }
 
@@ -507,7 +750,10 @@ async function renderDetail(type, d) {
         <div class="detail-info">
           <h1>${escapeHtml(d.title || t("detail.entry"))}</h1>
           <div class="meta">${d.author ? escapeHtml(t("detail.author", d.author)) + "<br>" : ""}${statusText(d.status)}</div>
-          <button id="favBtn" class="fav-btn" data-fav="0" onclick="toggleFavorite(this)">${escapeHtml(t("fav.add"))}</button>
+          <div class="detail-actions">
+            <button id="libBtn" class="fav-btn" data-lib="0" onclick="handleLibraryClick()">${escapeHtml(t("lib.add"))}</button>
+            <button id="favBtn" class="fav-btn" data-fav="0" onclick="toggleFavorite(this)">${escapeHtml(t("fav.add"))}</button>
+          </div>
           <div class="desc">${escapeHtml(d.description || "")}</div>
         </div>
       </div>
@@ -515,9 +761,15 @@ async function renderDetail(type, d) {
     <div id="entryList"><div class="loading">${escapeHtml(t("detail.loadingList"))}</div></div>`;
 
   try {
-    const chk = await getJSON(`${api}/favorites/check?sourceId=${state.activeSource.id}&url=${encodeURIComponent(d.url || "")}`);
-    const btn = $("#favBtn");
-    if (btn && chk.ok) { btn.dataset.fav = "1"; btn.classList.add("on"); btn.textContent = t("fav.in"); }
+    const [favChk, libChk] = await Promise.all([
+      getJSON(`${api}/favorites/check?sourceId=${state.activeSource.id}&url=${encodeURIComponent(d.url || "")}`).catch(() => ({ ok: false })),
+      getJSON(`${api}/library/check?sourceId=${state.activeSource.id}&url=${encodeURIComponent(d.url || "")}`).catch(() => ({ ok: false })),
+    ]);
+    const fBtn = $("#favBtn");
+    if (fBtn && favChk.ok) { fBtn.dataset.fav = "1"; fBtn.classList.add("on"); fBtn.textContent = t("fav.in"); }
+    const lBtn = $("#libBtn");
+    state.detailLibCats = new Set((libChk.favorite && libChk.favorite.categories) || []);
+    if (lBtn && libChk.ok) { lBtn.dataset.lib = "1"; lBtn.classList.add("on"); lBtn.textContent = t("lib.in"); }
   } catch (e) { }
 
   const url = encodeURIComponent(d.url);
@@ -554,6 +806,115 @@ async function renderDetail(type, d) {
   }
 }
 
+async function handleLibraryClick() {
+  const s = state.activeSource;
+  const d = state.detail;
+  if (!s || !d) return;
+  const lBtn = $("#libBtn");
+  const inLib = lBtn && lBtn.dataset.lib === "1";
+  let cats = (state.categories && state.categories[d.type]) || [];
+
+  // No category at all -> auto-create "Default" and save directly without prompt.
+  if (cats.length === 0) {
+    try {
+      const cr = await fetch(`${api}/categories`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: d.type, name: "Default" }),
+      });
+      const cd = await cr.json().catch(() => ({}));
+      await loadCategories();
+      cats = (state.categories && state.categories[d.type]) || [];
+      const defCat = (cd && cd.category) || cats[0];
+      if (defCat) {
+        await saveLibraryEntry([defCat.id]);
+        return;
+      }
+    } catch (e) { alert(t("common.error", e.message)); return; }
+  }
+
+  // Only one category exists (e.g., Default or single user category) -> auto-toggle without prompt.
+  if (cats.length === 1) {
+    if (inLib) await removeLibraryEntry();
+    else await saveLibraryEntry([cats[0].id]);
+    return;
+  }
+
+  // 2+ categories exist -> show category selector pop-up.
+  openLibraryCategoryModal(cats, inLib);
+}
+
+function openLibraryCategoryModal(cats, inLib) {
+  const sel = state.detailLibCats || new Set();
+  const box = $("#modalBox");
+  const rows = cats.map((c) => `
+    <label class="cat-pick-row">
+      <span>${escapeHtml(c.name)}</span>
+      <input type="checkbox" data-cat-id="${c.id}" ${sel.has(c.id) ? "checked" : ""}>
+    </label>`).join("");
+  box.innerHTML = `
+    <h3>${escapeHtml(t("lib.selectCats"))}</h3>
+    <div class="cat-pick-list">${rows}</div>
+    <div class="pref-actions">
+      ${inLib ? `<button class="btn-danger" style="margin-right:auto" onclick="removeLibraryEntry().then(closeModal)">${escapeHtml(t("lib.remove"))}</button>` : ""}
+      <button onclick="closeModal()">${escapeHtml(t("common.cancel"))}</button>
+      <button class="btn-primary" onclick="confirmLibraryCategories()">${escapeHtml(t("common.save"))}</button>
+    </div>`;
+  openModal();
+}
+
+async function confirmLibraryCategories() {
+  const ids = [...document.querySelectorAll("#modalBox [data-cat-id]:checked")].map((el) => Number(el.dataset.catId));
+  if (!ids.length) {
+    await removeLibraryEntry();
+    closeModal();
+    return;
+  }
+  await saveLibraryEntry(ids);
+  closeModal();
+}
+
+async function saveLibraryEntry(categoryIds) {
+  const s = state.activeSource;
+  const d = state.detail;
+  const lBtn = $("#libBtn");
+  if (!s || !d) return;
+  try {
+    const res = await fetch(`${api}/library`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sourceId: String(s.id),
+        url: d.url,
+        title: d.title,
+        thumbnailUrl: d.thumb || null,
+        type: d.type,
+        categoryIds,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!data.ok) { alert(t("fav.saveError", data.error || t("common.unknown"))); return; }
+    state.detailLibCats = new Set((data.favorite && data.favorite.categories) || categoryIds);
+    if (lBtn) { lBtn.dataset.lib = "1"; lBtn.classList.add("on"); lBtn.textContent = t("lib.in"); }
+  } catch (e) {
+    alert(t("common.error", e.message));
+  }
+}
+
+async function removeLibraryEntry() {
+  const s = state.activeSource;
+  const d = state.detail;
+  const lBtn = $("#libBtn");
+  if (!s || !d) return;
+  try {
+    await fetch(`${api}/library?sourceId=${s.id}&url=${encodeURIComponent(d.url)}`, { method: "DELETE" });
+    state.detailLibCats = new Set();
+    if (lBtn) { lBtn.dataset.lib = "0"; lBtn.classList.remove("on"); lBtn.textContent = t("lib.add"); }
+  } catch (e) {
+    alert(t("common.error", e.message));
+  }
+}
+
 async function toggleFavorite(btn) {
   const s = state.activeSource;
   const d = state.detail;
@@ -586,7 +947,9 @@ async function toggleFavorite(btn) {
 
 async function showFavorites() {
   state.currentView = "favorites";
+  state.activeCategory = null;
   setNav("favorites");
+  renderSources();
   const main = $("#content");
   main.innerHTML = `<div class="loading">${escapeHtml(t("fav.loading"))}</div>`;
   try {
@@ -595,7 +958,7 @@ async function showFavorites() {
       main.innerHTML = `<div class="empty"><h2>${escapeHtml(t("fav.emptyTitle"))}</h2><p>${escapeHtml(t("fav.emptyText"))}</p></div>`;
       return;
     }
-    const byType = { manga: [], anime: [] };
+    const byType = { anime: [], manga: [] };
     for (const f of favs) (byType[f.type] || (byType[f.type] = [])).push(f);
     let html = "";
     for (const [type, list] of Object.entries(byType)) {
@@ -613,6 +976,117 @@ function openFavorite(sourceId, type, url) {
   openEntry(sourceId, type, url, () => { setNav("favorites"); showFavorites(); });
 }
 
+function openLibraryEntry(sourceId, type, url, catId) {
+  state.activeSource = { id: sourceId, type, name: "" };
+  openEntry(sourceId, type, url, () => {
+    if (catId != null) {
+      const cat = ((state.categories && state.categories[type]) || []).find((c) => c.id === catId);
+      if (cat) { showCategory(type, cat); return; }
+    }
+    goBrowse(type);
+  });
+}
+
+/* ---------------- History (Anime + Manga) ---------------- */
+
+function dedupeReadByManga(list, max) {
+  const seen = new Set();
+  const out = [];
+  for (const r of list || []) {
+    const key = watchEntryKey(r.sourceId, (r.mangaUrl || "").replace(/\/+$/, ""), "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(r);
+    if (max != null && out.length >= max) break;
+  }
+  return out;
+}
+
+function historyWatchCard(w) {
+  const pct = w.durationSeconds ? Math.min(100, Math.round((w.timeSeconds / w.durationSeconds) * 100)) : 0;
+  const thumb = w.thumb
+    ? `<img loading="lazy" src="/api/v1/proxy?sourceId=${w.sourceId}&url=${encodeURIComponent(w.thumb)}">`
+    : `<div class="card-img-placeholder">${escapeHtml((w.animeTitle || "?").charAt(0).toUpperCase())}</div>`;
+  return `
+    <div class="card watch-card" onclick="openWatch('${w.sourceId}','${encodeURIComponent(w.animeUrl)}','${encodeURIComponent(w.epUrl)}','${escapeHtml(w.epName)}')">
+      <button class="card-del" title="${escapeHtml(t("cat.delete"))}" onclick="event.stopPropagation();deleteWatchItem('${w.sourceId}','${encodeURIComponent(w.animeUrl)}','${encodeURIComponent(w.epUrl)}')">✕</button>
+      ${thumb}
+      <div class="card-title">${escapeHtml(w.animeTitle)}</div>
+      <div class="card-sub watch-sub">${escapeHtml(w.epName)}</div>
+      <div class="watch-bar"><div class="watch-bar-fill" style="width:${pct}%"></div></div>
+    </div>`;
+}
+
+function readHistoryCard(r) {
+  const thumb = r.thumb
+    ? `<img loading="lazy" src="/api/v1/proxy?sourceId=${r.sourceId}&url=${encodeURIComponent(r.thumb)}">`
+    : `<div class="card-img-placeholder">${escapeHtml((r.mangaTitle || "?").charAt(0).toUpperCase())}</div>`;
+  return `
+    <div class="card watch-card" onclick="openReadHistory('${r.sourceId}','${encodeURIComponent(r.mangaUrl)}','${encodeURIComponent(r.chapterUrl)}','${escapeHtml(r.chapterName)}')">
+      <button class="card-del" title="${escapeHtml(t("cat.delete"))}" onclick="event.stopPropagation();deleteReadItem('${r.sourceId}','${encodeURIComponent(r.mangaUrl)}','${encodeURIComponent(r.chapterUrl)}')">✕</button>
+      ${thumb}
+      <div class="card-title">${escapeHtml(r.mangaTitle)}</div>
+      <div class="card-sub watch-sub">${escapeHtml(r.chapterName)}</div>
+    </div>`;
+}
+
+async function showHistory() {
+  closeModal();
+  destroyActivePlayers();
+  state.currentView = "history";
+  state.activeCategory = null;
+  setNav("");
+  renderSources();
+  const main = $("#content");
+  main.innerHTML = `<div class="loading">${escapeHtml(t("common.loading"))}</div>`;
+  try {
+    const [watchList, readList] = await Promise.all([
+      loadWatchCache(true),
+      getJSON(`${api}/history/read`).catch(() => []),
+    ]);
+    const animeHist = dedupeWatchByAnime((watchList || []).filter((w) => w && w.epUrl), 40);
+    const mangaHist = dedupeReadByManga((readList || []).filter((r) => r && r.chapterUrl), 40);
+    let html = `<div class="ext-head"><h2>${escapeHtml(t("history.title"))}</h2></div>`;
+    if (animeHist.length) html += rowWrap(t("nav.anime"), animeHist.map((w) => historyWatchCard(w)).join(""));
+    if (mangaHist.length) html += rowWrap(t("nav.manga"), mangaHist.map((r) => readHistoryCard(r)).join(""));
+    if (!animeHist.length && !mangaHist.length) {
+      html += `<div class="empty"><h2>${escapeHtml(t("history.title"))}</h2><p>${escapeHtml(t("history.empty"))}</p></div>`;
+    }
+    main.innerHTML = html;
+  } catch (e) {
+    main.innerHTML = `<div class="error">${escapeHtml(t("common.error", e.message))}</div>`;
+  }
+}
+
+async function openReadHistory(sourceId, mangaUrl, chapterUrl, chName) {
+  navPush(() => showHistory());
+  state.activeSource = { id: sourceId, type: "manga", name: "" };
+  const main = $("#content");
+  main.innerHTML = `<div class="loading">${escapeHtml(t("common.loading"))}</div>`;
+  try {
+    const d = await getJSON(`${api}/manga/${sourceId}/details?url=${encodeURIComponent(safeDecode(mangaUrl))}`);
+    await renderDetail("manga", d);
+    openChapter(encodeURIComponent(safeDecode(chapterUrl)), chName);
+  } catch (e) {
+    main.innerHTML = `<div class="error">${escapeHtml(t("common.error", e.message))}</div>`;
+  }
+}
+
+async function deleteWatchItem(sourceId, animeUrlEnc, epUrlEnc) {
+  try {
+    await fetch(`${api}/watch?sourceId=${encodeURIComponent(sourceId)}&animeUrl=${animeUrlEnc}&epUrl=${epUrlEnc}`, { method: "DELETE" });
+    watchCache = null;
+    showHistory();
+  } catch (e) { }
+}
+
+async function deleteReadItem(sourceId, mangaUrlEnc, chapterUrlEnc) {
+  try {
+    await fetch(`${api}/history/read?sourceId=${encodeURIComponent(sourceId)}&mangaUrl=${mangaUrlEnc}&chapterUrl=${chapterUrlEnc}`, { method: "DELETE" });
+    showHistory();
+  } catch (e) { }
+}
+
 /* ---------------- Reader ---------------- */
 
 async function openChapter(encUrl, name) {
@@ -626,18 +1100,39 @@ async function openChapter(encUrl, name) {
     if (!pages || pages.length === 0) { main.innerHTML = `<div class="error">${escapeHtml(t("reader.noPages"))}</div>`; return; }
 
     if (state.detail && state.detail.url) {
-      try {
-        await fetch(`${api}/favorites/progress`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sourceId: String(state.activeSource.id),
-            url: state.detail.url,
-            lastReadUrl: decodeURIComponent(encUrl),
-            lastReadName: name,
-          }),
-        });
-      } catch (e) { }
+      const chDec = decodeURIComponent(encUrl);
+      fetch(`${api}/favorites/progress`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceId: String(state.activeSource.id),
+          url: state.detail.url,
+          lastReadUrl: chDec,
+          lastReadName: name,
+        }),
+      }).catch(() => { });
+      fetch(`${api}/library/progress`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceId: String(state.activeSource.id),
+          url: state.detail.url,
+          lastReadUrl: chDec,
+          lastReadName: name,
+        }),
+      }).catch(() => { });
+      fetch(`${api}/history/read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceId: String(state.activeSource.id),
+          mangaUrl: state.detail.url,
+          chapterUrl: chDec,
+          mangaTitle: state.detail.title || "",
+          chapterName: name || "",
+          thumb: state.detail.thumb || null,
+        }),
+      }).catch(() => { });
     }
     main.innerHTML = `
       <div class="reader-top">
@@ -1228,6 +1723,13 @@ function openSettings() {
       </div>` : ""}
     </div>` : ""}
     <div class="settings-group">
+      <h4>${escapeHtml(t("cat.title"))}</h4>
+      <div class="setting-row">
+        <div class="st-lbl"><b>${escapeHtml(t("cat.title"))}</b><span>${escapeHtml(t("nav.anime"))} · ${escapeHtml(t("nav.manga"))}</span></div>
+        <button class="btn-primary" onclick="closeModal();openCategoriesScreen()">${escapeHtml(t("cat.manage"))}</button>
+      </div>
+    </div>
+    <div class="settings-group">
       <h4>${escapeHtml(t("anilist.title"))}</h4>
       <div class="setting-row">
         <div class="st-lbl"><b>${escapeHtml(t("anilist.clientId"))}</b><span>${escapeHtml(t("anilist.clientIdHint", location.origin + "/index.html"))}</span></div>
@@ -1257,11 +1759,112 @@ function openSettings() {
   }).catch(() => { });
 }
 
+let catTab = "anime";
+function openCategoriesScreen(tab) {
+  closeModal();
+  destroyActivePlayers();
+  if (tab === "anime" || tab === "manga") catTab = tab;
+  if (state.currentView !== "categories") {
+    const prevView = state.currentView;
+    navPush(() => {
+      if (prevView === "anime" || prevView === "manga") goBrowse(prevView);
+      else goHome();
+    });
+  }
+  state.currentView = "categories";
+  setNav("");
+  renderSources();
+  renderCategoriesScreen();
+}
+
+function renderCategoriesScreen() {
+  const main = $("#content");
+  if (!main) return;
+  const cats = state.categories?.[catTab] || [];
+  const rows = cats.length
+    ? cats.map((c) => `
+        <div class="ext-src-row">
+          <strong>${escapeHtml(c.name)}</strong>
+          <div class="ext-actions">
+            <button onclick="renameCategory(${c.id}, '${escapeHtml(c.name).replace(/'/g, "\\'")}')">${escapeHtml(t("cat.edit"))}</button>
+            <button class="ext-gear ext-del" title="${escapeHtml(t("cat.delete"))}" onclick="deleteCategory(${c.id}, '${escapeHtml(c.name).replace(/'/g, "\\'")}')">${TRASH_SVG}</button>
+          </div>
+        </div>`).join("")
+    : `<div class="empty"><p>${escapeHtml(t("cat.empty"))}</p></div>`;
+
+  main.innerHTML = `
+    <div class="ext-page">
+      <div class="reader-top">
+        <button onclick="goBack()">${escapeHtml(t("reader.back"))}</button>
+        <h2 style="margin:0;font-size:18px">${escapeHtml(t("cat.title"))}</h2>
+      </div>
+      <div class="ext-subtabs">
+        <button class="ext-subtab ${catTab === "anime" ? "active" : ""}" onclick="openCategoriesScreen('anime')">${escapeHtml(t("nav.anime"))}</button>
+        <button class="ext-subtab ${catTab === "manga" ? "active" : ""}" onclick="openCategoriesScreen('manga')">${escapeHtml(t("nav.manga"))}</button>
+      </div>
+      <div class="cat-mgr-add" style="margin-bottom:14px">
+        <input id="newCat_${catTab}" type="text" placeholder="${escapeHtml(t("cat.addPh"))}" onkeydown="if(event.key==='Enter')createCategory('${catTab}')">
+        <button class="btn-primary" onclick="createCategory('${catTab}')">${escapeHtml(t("cat.add"))}</button>
+      </div>
+      ${rows}
+    </div>`;
+}
+
+async function refreshCategoryViews() {
+  await loadCategories();
+  if (state.currentView === "categories") renderCategoriesScreen();
+  else if (state.currentView === "home") renderHome();
+  else if (state.currentView === "anime" || state.currentView === "manga") renderTypeLibrary(state.currentView);
+}
+
+async function createCategory(type) {
+  const input = $(`#newCat_${type}`);
+  const name = (input && input.value.trim()) || "";
+  if (!name) return;
+  try {
+    const res = await fetch(`${api}/categories`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type, name }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (d.ok) await refreshCategoryViews();
+    else alert(d.error || t("common.unknown"));
+  } catch (e) { alert(t("common.error", e.message)); }
+}
+
+async function renameCategory(id, oldName) {
+  const name = prompt(t("cat.renamePrompt"), oldName);
+  if (!name || !name.trim() || name.trim() === oldName) return;
+  try {
+    const res = await fetch(`${api}/categories/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (d.ok) await refreshCategoryViews();
+  } catch (e) { alert(t("common.error", e.message)); }
+}
+
+async function deleteCategory(id, name) {
+  if (!confirm(t("cat.confirmDelete", name))) return;
+  try {
+    const res = await fetch(`${api}/categories/${id}`, { method: "DELETE" });
+    const d = await res.json().catch(() => ({}));
+    if (d.ok) await refreshCategoryViews();
+  } catch (e) { alert(t("common.error", e.message)); }
+}
+
 /* ---------------- Source prefs ---------------- */
 
 async function openSourcePrefs() {
-  const s = state.activeSource;
+  return openSourcePrefsFor(state.activeSource);
+}
+
+async function openSourcePrefsFor(s) {
   if (!s) return;
+  state.editingPrefSource = s;
   const box = $("#modalBox");
   box.innerHTML = `<div class="loading">${escapeHtml(t("prefs.loading"))}</div>`;
   openModal();
@@ -1271,6 +1874,16 @@ async function openSourcePrefs() {
   } catch (e) {
     box.innerHTML = `<div class="error">${escapeHtml(t("common.error", e.message))}</div>`;
   }
+}
+
+function resolvePrefSummary(p) {
+  if (!p.summary) return "";
+  if (p.summary !== "%s") return p.summary;
+  if (p.type === "list") {
+    const idx = (p.values || []).indexOf(p.value);
+    return idx >= 0 ? ((p.labels || [])[idx] ?? p.value ?? "") : (p.value || "");
+  }
+  return p.value || "";
 }
 
 function renderPrefs(s, d) {
@@ -1286,7 +1899,8 @@ function renderPrefs(s, d) {
   const rows = d.prefs.map((p) => {
     const key = escapeHtml(p.key || "");
     const title = escapeHtml(p.title || p.key || "");
-    const summary = p.summary && p.summary !== "%s" ? `<div class="pref-summary">${escapeHtml(p.summary)}</div>` : "";
+    const summaryText = resolvePrefSummary(p);
+    const summary = summaryText ? `<div class="pref-summary">${escapeHtml(summaryText)}</div>` : "";
     const lbl = `<div class="pref-lbl"><b>${title}</b>${summary}</div>`;
     switch (p.type) {
       case "switch":
@@ -1316,7 +1930,8 @@ function renderPrefs(s, d) {
 }
 
 async function saveSourcePrefs() {
-  const s = state.activeSource;
+  const s = state.editingPrefSource || state.activeSource;
+  if (!s) return;
   const body = {};
   document.querySelectorAll("#modalBox [data-key]").forEach((el) => {
     const key = el.dataset.key;
@@ -1337,17 +1952,40 @@ async function saveSourcePrefs() {
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
-    if (data.ok) closeModal();
-    else alert(t("prefs.saveError", data.error || t("common.unknown")));
+    if (data.ok) {
+      state.editingPrefSource = null;
+      closeModal();
+    } else {
+      alert(t("prefs.saveError", data.error || t("common.unknown")));
+    }
   } catch (e) {
     alert("Error: " + e.message);
   }
 }
 
-/* ---------------- Extensions (repos stored in the DB) ---------------- */
+/* ---------------- Extensions (dedicated view + repos stored in the DB) ---------------- */
 
 let REPOS = [];
 let activeRepo = 0;
+let extTab = "installed";
+let installedExts = [];
+
+function formatLangName(code) {
+  if (!code) return t("common.unknown");
+  if (code === "all" || code === "multi") return t("nav.all");
+  try {
+    if (typeof Intl !== "undefined" && Intl.DisplayNames) {
+      const dn = new Intl.DisplayNames([currentLang() || "en"], { type: "language" });
+      return dn.of(code) || code.toUpperCase();
+    }
+  } catch (_) { }
+  return code.toUpperCase();
+}
+
+function extMonogram(name) {
+  const clean = (name || "?").trim();
+  return clean.slice(0, 2).toUpperCase();
+}
 
 // Repository URLs are persisted server-side (SQLite) so the user doesn't have
 // to re-enter them, and no repository is loaded by default.
@@ -1372,21 +2010,225 @@ function shortRepo(url) {
   try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return url; }
 }
 
-async function openExtensions() {
+async function openExtensions(tab) {
+  closeModal();
+  destroyActivePlayers();
+  if (typeof tab === "string") extTab = tab;
+  state.currentView = "extensions";
+  setNav("extensions");
+  $("#content").innerHTML = `
+    <div class="ext-page">
+      <div class="ext-head"><h2>${escapeHtml(t("ext.title"))}</h2></div>
+      <div class="ext-subtabs">
+        <button class="ext-subtab ${extTab === "installed" ? "active" : ""}" onclick="openExtensions('installed')">${escapeHtml(t("ext.tabInstalled"))}</button>
+        <button class="ext-subtab ${extTab === "repos" ? "active" : ""}" onclick="openExtensions('repos')">${escapeHtml(t("ext.tabRepos"))}</button>
+      </div>
+      <div id="extBody"><div class="loading">${escapeHtml(t("ext.loading"))}</div></div>
+    </div>`;
+  if (extTab === "installed") await renderInstalledTab();
+  else await renderReposTab();
+}
+
+async function renderInstalledTab() {
+  const body = $("#extBody");
+  if (!body) return;
+  try {
+    const data = await getJSON(`${api}/extensions/installed`);
+    installedExts = data.extensions || [];
+    body.innerHTML = `
+      <div class="repo-filters">
+        <input id="instSearch" type="text" placeholder="${escapeHtml(t("ext.searchInstalledPh"))}" oninput="filterInstalled()" class="repo-search">
+      </div>
+      <div id="instList" style="margin-top:12px"></div>`;
+    filterInstalled();
+  } catch (e) {
+    body.innerHTML = `<div class="error">${escapeHtml(t("common.error", e.message))}</div>`;
+  }
+}
+
+const TRASH_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>`;
+
+function filterInstalled() {
+  const list = $("#instList");
+  if (!list) return;
+  const q = ($("#instSearch")?.value || "").trim().toLowerCase();
+  const rows = installedExts
+    .map((e, idx) => ({ e, idx }))
+    .filter(({ e }) => !q || (e.name + " " + e.pkg + " " + e.lang).toLowerCase().includes(q));
+  if (!rows.length) {
+    list.innerHTML = `<div class="empty">${escapeHtml(installedExts.length ? t("common.noResults") : t("ext.noneInstalled"))}</div>`;
+    return;
+  }
+  list.innerHTML = rows.map(({ e, idx }) => {
+    const cfg = (e.sources || []).filter((s) => s.configurable && s.id);
+    const gearBtn = cfg.length === 1
+      ? `<button class="ext-gear" title="${escapeHtml(t("ext.sourceSettings"))}" onclick="event.stopPropagation();openExtSourcePref(${idx}, '${escapeHtml(cfg[0].id)}')">⚙</button>`
+      : (cfg.length > 1
+        ? `<button class="ext-gear" title="${escapeHtml(t("ext.sourceSettings"))}" onclick="event.stopPropagation();openExtensionInfo(${idx})">⚙</button>`
+        : "");
+    const delBtn = `<button class="ext-gear ext-del" title="${escapeHtml(t("ext.uninstall"))}" onclick="event.stopPropagation();uninstallExt('${escapeHtml(e.pkg).replace(/'/g, "\\'")}', this)">${TRASH_SVG}</button>`;
+    const metaParts = [formatLangName(e.lang), e.version || ""].filter(Boolean);
+    return `
+      <div class="ext-row" onclick="openExtensionInfo(${idx})">
+        <div class="ext-row-left">
+          <div class="ext-icon">${escapeHtml(extMonogram(e.name))}</div>
+          <div class="repo-info">
+            <strong>${escapeHtml(e.name)}</strong>
+            <div class="ext-row-meta">
+              <span>${escapeHtml(metaParts.join(" · "))}</span>
+              ${e.nsfw ? `<span class="ext-nsfw">${escapeHtml(t("ext.age18"))}</span>` : ""}
+            </div>
+          </div>
+        </div>
+        <div class="ext-actions">${gearBtn}${delBtn}</div>
+      </div>`;
+  }).join("");
+}
+
+function openExtSourcePref(extIdx, sourceId) {
+  const ext = installedExts[extIdx];
+  const src = ext && (ext.sources || []).find((s) => String(s.id) === String(sourceId));
+  const label = src
+    ? `${src.name}${src.lang ? ` (${src.lang.toUpperCase()})` : ""}`
+    : (ext ? ext.name : String(sourceId));
+  openSourcePrefsFor({ id: sourceId, name: label });
+}
+
+async function toggleExtSource(extIdx, sourceId, enabled) {
+  const ext = installedExts[extIdx];
+  const src = ext && (ext.sources || []).find((s) => String(s.id) === String(sourceId));
+  if (src) src.enabled = enabled;
+  try {
+    const res = await fetch(`${api}/extensions/sources/toggle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceId: String(sourceId), enabled: Boolean(enabled) }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (d.ok) await loadSources();
+  } catch (e) {
+    alert(t("common.error", e.message));
+  }
+}
+
+async function batchToggleExtSources(extIdx, enabled) {
+  const ext = installedExts[extIdx];
+  if (!ext || !ext.sources || !ext.sources.length) return;
+  const ids = ext.sources.map((s) => String(s.id || "")).filter(Boolean);
+  if (!ids.length) return;
+  ext.sources.forEach((s) => { if (s.id) s.enabled = enabled; });
+  document.querySelectorAll("#extSrcList .ext-check input").forEach((cb) => { cb.checked = enabled; });
+  try {
+    const res = await fetch(`${api}/extensions/sources/toggle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceIds: ids, enabled: Boolean(enabled) }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (d.ok) await loadSources();
+  } catch (e) {
+    alert(t("common.error", e.message));
+  }
+}
+
+async function openExtensionInfo(idxOrPkg) {
+  if (!installedExts.length) {
+    try {
+      const data = await getJSON(`${api}/extensions/installed`);
+      installedExts = data.extensions || [];
+    } catch (_) { }
+  }
+  const idx = typeof idxOrPkg === "number"
+    ? idxOrPkg
+    : installedExts.findIndex((x) => x.pkg === idxOrPkg);
+  const e = installedExts[idx];
+  if (!e) { openExtensions("installed"); return; }
+
+  navPush(() => openExtensions("installed"));
+  state.currentView = "extensionInfo";
+  setNav("extensions");
+
+  const srcArr = e.sources || [];
+  const batchBtns = srcArr.length > 1
+    ? `<div class="ext-actions">
+        <button onclick="batchToggleExtSources(${idx}, true)">${escapeHtml(t("ext.selectAll"))}</button>
+        <button onclick="batchToggleExtSources(${idx}, false)">${escapeHtml(t("ext.deselectAll"))}</button>
+      </div>`
+    : "";
+  const sourcesHtml = srcArr.length
+    ? `<div class="ext-src-head">
+        <div class="list-title">${escapeHtml(t("ext.sourcesTitle"))}</div>
+        ${batchBtns}
+      </div>
+      <div id="extSrcList">` +
+      srcArr.map((s) => {
+        const langLabel = s.lang ? formatLangName(s.lang) : "";
+        const gear = s.configurable && s.id
+          ? `<button class="ext-gear" title="${escapeHtml(t("ext.sourceSettings"))}" onclick="openExtSourcePref(${idx}, '${escapeHtml(s.id)}')">⚙</button>`
+          : "";
+        const toggle = s.id
+          ? `<label class="ext-check" title="${escapeHtml(t("ext.sourceToggle"))}"><input type="checkbox" ${s.enabled !== false ? "checked" : ""} onchange="toggleExtSource(${idx}, '${escapeHtml(s.id)}', this.checked)"></label>`
+          : "";
+        return `
+          <div class="ext-src-row">
+            <div>
+              <strong>${escapeHtml(s.name)}</strong>
+              ${langLabel ? `<span style="color:var(--muted);font-size:12.5px;margin-left:8px">${escapeHtml(langLabel)}</span>` : ""}
+              ${s.type ? `<span class="badge ${escapeHtml(s.type)}" style="margin-left:8px">${escapeHtml(s.type)}</span>` : ""}
+            </div>
+            <div class="ext-actions">${gear}${toggle}</div>
+          </div>`;
+      }).join("") + `</div>`
+    : "";
+
+  $("#content").innerHTML = `
+    <div class="ext-page">
+      <div class="reader-top">
+        <button onclick="goBack()">${escapeHtml(t("reader.back"))}</button>
+        <h2 style="margin:0;font-size:18px">${escapeHtml(t("ext.infoTitle"))}</h2>
+      </div>
+      <div class="ext-info-card">
+        <div class="ext-info-top">
+          <div class="ext-icon">${escapeHtml(extMonogram(e.name))}</div>
+          <div>
+            <div class="ext-info-title">${escapeHtml(e.name)}</div>
+            <div class="ext-info-pkg">${escapeHtml(e.pkg)}</div>
+          </div>
+        </div>
+        <div class="ext-stats">
+          <div>
+            <div class="ext-stat-val">${escapeHtml(e.version || "—")}</div>
+            <div class="ext-stat-lbl">${escapeHtml(t("ext.version"))}</div>
+          </div>
+          <div>
+            <div class="ext-stat-val">${escapeHtml(formatLangName(e.lang))}</div>
+            <div class="ext-stat-lbl">${escapeHtml(t("ext.language"))}</div>
+          </div>
+          <div>
+            <div class="ext-stat-val ${e.nsfw ? "ext-nsfw" : ""}">${escapeHtml(e.nsfw ? t("ext.age18") : t("ext.ageAll"))}</div>
+            <div class="ext-stat-lbl">${escapeHtml(t("ext.ageRating"))}</div>
+          </div>
+        </div>
+        <button class="btn-danger" style="width:100%" onclick="uninstallExt('${escapeHtml(e.pkg).replace(/'/g, "\\'")}', this, true)">${escapeHtml(t("ext.uninstall"))}</button>
+      </div>
+      ${sourcesHtml}
+    </div>`;
+}
+
+async function renderReposTab() {
   activeRepo = 0;
   await loadRepos();
-  renderExtensionsModal();
-  openModal();
+  drawReposView();
   loadRepo();
 }
 
-function renderExtensionsModal() {
-  const box = $("#modalBox");
-  box.innerHTML = `
-    <h3>${escapeHtml(t("ext.title"))}</h3>
+function drawReposView() {
+  const body = $("#extBody");
+  if (!body) return;
+  body.innerHTML = `
     <p class="cf-help">${t("ext.help")}</p>
     <div class="repo-tabs">
-      ${REPOS.map((r, i) => `<span class="repo-tab ${i === activeRepo ? "active" : ""}" onclick="switchRepo(${i})">${escapeHtml(shortRepo(r))}${REPOS.length > 1 ? ` <span onclick="event.stopPropagation();removeRepo(${i})" style="cursor:pointer;opacity:.7">✕</span>` : ""}</span>`).join("")}
+      ${REPOS.map((r, i) => `<span class="repo-tab ${i === activeRepo ? "active" : ""}" onclick="switchRepo(${i})">${escapeHtml(shortRepo(r))} <span onclick="event.stopPropagation();removeRepo(${i})" style="cursor:pointer;opacity:.7">✕</span></span>`).join("")}
       <span class="repo-tab" onclick="showAddRepo()">＋ ${escapeHtml(t("ext.addRepo"))}</span>
     </div>
     <div id="repoAdd" style="display:none" class="repo-add">
@@ -1401,7 +2243,7 @@ function renderExtensionsModal() {
     <div id="repoList" class="repo-list"><div class="loading">${escapeHtml(t("ext.loading"))}</div></div>`;
 }
 
-function switchRepo(i) { activeRepo = i; renderExtensionsModal(); loadRepo(); }
+function switchRepo(i) { activeRepo = i; drawReposView(); loadRepo(); }
 function showAddRepo() { const el = $("#repoAdd"); if (el) el.style.display = "flex"; }
 function hideAddRepo() { const el = $("#repoAdd"); if (el) el.style.display = "none"; }
 async function confirmAddRepo() {
@@ -1411,14 +2253,14 @@ async function confirmAddRepo() {
   REPOS.push(url);
   await saveRepos();
   activeRepo = REPOS.length - 1;
-  renderExtensionsModal();
+  drawReposView();
   loadRepo();
 }
 async function removeRepo(i) {
   REPOS.splice(i, 1);
   await saveRepos();
-  if (activeRepo >= REPOS.length) activeRepo = REPOS.length - 1;
-  renderExtensionsModal();
+  if (activeRepo >= REPOS.length) activeRepo = Math.max(0, REPOS.length - 1);
+  drawReposView();
   loadRepo();
 }
 
@@ -1427,21 +2269,9 @@ async function loadRepo() {
   const prevScroll = list ? list.scrollTop : 0;
   const url = REPOS[activeRepo];
   if (!url) {
-    // No repository configured: show only the locally installed extensions.
-    if (list) list.innerHTML = `<div class="loading">${escapeHtml(t("ext.loading"))}</div>`;
-    try {
-      const data = await getJSON(`${api}/extensions/installed`);
-      window.__repo = data.extensions || [];
-      if (!window.__repo.length) {
-        if (list) list.innerHTML = `<div class="empty">${escapeHtml(t("ext.noRepos"))}</div>`;
-        return;
-      }
-      populateLangFilter();
-      renderRepo(window.__repo, $("#repoSearch")?.value || "", $("#repoLang")?.value || "");
-      if (list) list.scrollTop = prevScroll;
-    } catch (e) {
-      if (list) list.innerHTML = `<div class="error">${escapeHtml(t("common.error", e.message))}</div>`;
-    }
+    window.__repo = [];
+    populateLangFilter();
+    if (list) list.innerHTML = `<div class="empty">${escapeHtml(t("ext.noRepos"))}</div>`;
     return;
   }
   if (list) list.innerHTML = `<div class="loading">${escapeHtml(t("ext.consulting"))}</div>`;
@@ -1530,7 +2360,7 @@ async function installExt(apk, btn) {
     if (data.ok) {
       btn.textContent = t("ext.installed");
       loadSources();
-      loadRepo();
+      if (extTab === "repos") loadRepo();
       if (state.currentView === "home") renderHome();
     } else {
       btn.textContent = "Error";
@@ -1544,7 +2374,7 @@ async function installExt(apk, btn) {
   }
 }
 
-async function uninstallExt(pkg, btn) {
+async function uninstallExt(pkg, btn, fromInfo) {
   if (!confirm(t("ext.confirmUninstall", pkg))) return;
   btn.disabled = true;
   btn.textContent = t("ext.uninstalling");
@@ -1557,7 +2387,12 @@ async function uninstallExt(pkg, btn) {
     const data = await res.json().catch(() => ({}));
     if (data.ok) {
       loadSources();
-      loadRepo();
+      if (fromInfo || state.currentView === "extensionInfo") {
+        openExtensions("installed");
+      } else if (state.currentView === "extensions") {
+        if (extTab === "installed") renderInstalledTab();
+        else loadRepo();
+      }
       if (state.currentView === "home") renderHome();
     } else {
       btn.textContent = t("ext.uninstall");
@@ -1581,7 +2416,7 @@ function globalSearchGo() {
     if (input) input.value = q;
     doSearch();
   } else {
-    const first = (state.sources.manga && state.sources.manga[0]) || (state.sources.anime && state.sources.anime[0]);
+    const first = enabledSources("manga")[0] || enabledSources("anime")[0];
     if (first) {
       openSource(first);
       const input = $("#searchInput");
@@ -1675,7 +2510,7 @@ async function changePassword() {
   if (contentEl) contentEl.addEventListener("scroll", onContentScroll);
   checkUpdate();
   try {
-    await loadSources();
+    await Promise.all([loadSources(), loadCategories()]);
     setTypeFilter("all");
     renderHome();
   } catch (e) {

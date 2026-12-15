@@ -7,9 +7,9 @@ import mihon.core.common.extensions.EMPTY
 
 class SEpisodeImpl : SEpisode {
 
-    override lateinit var url: String
+    override var url: String = ""
 
-    override lateinit var name: String
+    override var name: String = ""
 
     override var episode_number: Float = -1f
 

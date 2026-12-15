@@ -7,9 +7,9 @@ import mihon.core.common.extensions.EMPTY
 
 class SAnimeImpl : SAnime {
 
-    override lateinit var url: String
+    override var url: String = ""
 
-    override lateinit var title: String
+    override var title: String = ""
 
     override var thumbnail_url: String? = null
 

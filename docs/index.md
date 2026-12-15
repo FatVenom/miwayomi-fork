@@ -15,10 +15,10 @@ answer for themselves; miwayomi simply runs them and serves their catalog.
 
 | Platform | File | How to run |
 | -------- | ---- | ---------- |
-| Windows | [miwayomi-setup.exe](https://github.com/miwayomi/miwayomi/releases/latest/download/miwayomi-setup.exe) | Run the installer (Start Menu / desktop shortcut). |
-| Any OS | [miwayomi-all.jar](https://github.com/miwayomi/miwayomi/releases/latest/download/miwayomi-all.jar) | `java -jar miwayomi-all.jar` (needs JDK 21). |
+| Windows | [Windows installer](https://github.com/FatVenom/miwayomi-fork/releases/latest) | Run the installer (`miwayomi-<ver>.exe` or `-nojre.exe`). |
+| Any OS | [miwayomi-all.jar](https://github.com/FatVenom/miwayomi-fork/releases/latest/download/miwayomi-all.jar) | `java -jar miwayomi-all.jar` (needs JDK 21). |
 
-All releases: <https://github.com/miwayomi/miwayomi/releases>
+All releases: <https://github.com/FatVenom/miwayomi-fork/releases>
 
 The app **auto-updates**: on launch it checks GitHub for a newer release and the
 WebUI shows a banner when one is available — it downloads it and applies it on
@@ -242,9 +242,8 @@ server/src/main/kotlin/miwayomi/
 │   └── ChildFirstURLClassLoader.kt  ClassLoader that prefers the extension's own
 │                                   bundled classes over the parent's.
 ├── builtin/
-│   ├── DemoSource.kt       An offline demo manga source (returns empty catalogs,
-│   │                       no network) — a compact reference for the API shape.
-│   └── MockCfSource.kt     A test source that simulates a Cloudflare challenge.
+│   ├── DemoSource.kt       Reference offline manga source (not registered on startup).
+│   └── MockCfSource.kt     Reference Cloudflare challenge mock source (not registered on startup).
 └── api/
     ├── ApiRoutes.kt        Thin root: plugins (JSON, status pages), static WebUI,
     │                       /health, /sources, auth guard, and registers sub-routers.
@@ -417,16 +416,26 @@ Base URL: `http://<host>:4567/api/v1` — JSON in, JSON out.
 | `GET` | `/dashseg?base=&rel=` | DASH segment fetcher (resolves base + relative path). |
 | `GET` | `/sources/{sourceId}/prefs` | Read a source's declared preferences. |
 | `POST` | `/sources/{sourceId}/prefs` | Save preferences (`{key: value}`). |
-| `GET` | `/favorites` | List favorites. |
+| `GET` | `/favorites` | List favorites (quick access). |
 | `GET` | `/favorites/check?sourceId=&url=` | Is this entry favorited? |
 | `POST` | `/favorites` | Add favorite (`{sourceId,url,title,thumbnailUrl,type}`). |
 | `DELETE` | `/favorites?sourceId=&url=` | Remove favorite. |
 | `POST` | `/favorites/progress` | Save last-read chapter progress. |
+| `GET` | `/library` | List library entries with category IDs. |
+| `GET` | `/library/check?sourceId=&url=` | Is this entry in the library? |
+| `POST` | `/library` | Add library entry with `categoryIds`. |
+| `DELETE` | `/library?sourceId=&url=` | Remove library entry. |
+| `POST` | `/library/categories` | Update an entry's library categories. |
+| `POST` | `/library/progress` | Save library reading progress. |
+| `GET` / `POST` | `/categories` | List Anime/Manga categories or create one. |
+| `PUT` / `DELETE` | `/categories/{id}` | Rename or delete a category. |
 | `GET` | `/watch` | Anime watch history ("Continue watching"). |
 | `POST` | `/watch` | Save/update anime watch progress (`{sourceId,animeUrl,epUrl,...}`). |
 | `DELETE` | `/watch?sourceId=&animeUrl=&epUrl=` | Remove a watch-history entry. |
+| `GET` / `POST` / `DELETE` | `/history/read` | Manga reading history. |
 | `GET` | `/extensions/repo?url=` | List an extension repository's index. |
 | `GET` | `/extensions/installed` | List locally installed extensions (restored from the database). |
+| `POST` | `/extensions/sources/toggle` | Enable / disable source visibility in Browse. |
 | `GET` | `/extensions/repos` | Load the user's saved repository URLs. |
 | `POST` | `/extensions/repos` | Save the user's repository URLs `{repos:[...]}` (persisted). |
 | `POST` | `/extensions/install` | Install `{repoUrl, apk}` (registered in the database). |
@@ -497,21 +506,15 @@ curl -X POST http://localhost:4567/api/v1/extensions/uninstall \
 Open `http://localhost:4567` in a browser. The UI is a single vanilla-JS page
 with:
 
-- **Sidebar** — sources grouped by extension package (so a 60-mirror package
-  shows as one entry, not sixty), plus a Favorites view.
+- **Sidebar** — quick access to **Favorites**, **History**, and your custom **Anime / Manga categories** (with All / Manga / Anime filters).
+- **Browse** — dedicated screen grouped alphabetically by language (`All`, `English`, etc.), with a multi-select language filter popup and per-source visibility toggles.
 - **Catalog** — Popular / Latest / Search per source.
 - **Reader** — image pages for manga chapters.
-- **Player** — plays every format: HLS (hls.js), DASH (dash.js), and direct
-  MP4/WebM, all routed through the streaming proxy.
-- **Extension manager** — browse a repository index, install/uninstall, see
-  per-extension status (all from the "＋ Extensions" button). Installed
-  extensions and your repository URLs are saved in the database and restored
-  on every start.
-- **Source settings** — a "⚙ Config" button per source renders its declared
-  preferences (switches, dropdowns, text fields) and saves them.
-- **Favorites** — star titles and jump back to the last chapter you read.
-- **Continue watching** — a home row built from the SQLite watch history that
-  resumes each anime episode exactly where you left off.
+- **Player** — plays every format: HLS (hls.js), DASH (dash.js), and direct MP4/WebM, all routed through the streaming proxy.
+- **Extension manager** — Installed and Repositories tabs, extension info modal (version, language, `18+`), inline source settings (`⚙`), source visibility checkboxes, and uninstall with confirmation.
+- **Source settings** — a "⚙" button renders each source's declared preferences (switches, dropdowns, text fields) and saves them.
+- **Favorites & Library** — star titles for quick access in **Favorites**, and organize your collection into custom **Categories** (`＋ Add to library`, with categories managed in **Settings → Categories**).
+- **History** — unified Anime watch history and Manga reading history, plus a **"Continue watching"** home row that resumes each anime episode where you left off.
 - **Player extras** — invert the episode order (newest/oldest), auto-play the
   next episode when one finishes, auto-select the best video source, and a ↺
   restart button per episode.
@@ -546,14 +549,14 @@ docker compose up -d      # builds miwayomi + FlareSolverr (from source, in a ve
 
 Prebuilt images are published to **GHCR** on every push to `main` and on every
 release — multi-arch (`linux/amd64`, `linux/arm64`), no local build needed:
-`ghcr.io/miwayomi/miwayomi` and `ghcr.io/miwayomi/flaresolverr` (`latest`, plus
-version tags like `0.3.0`). Run the app image alone with
-`docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/miwayomi/miwayomi:latest`.
+`ghcr.io/fatvenom/miwayomi` and `ghcr.io/miwayomi/flaresolverr` (`latest`, plus
+version tags like `1.2`). Run the app image alone with
+`docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/fatvenom/miwayomi:latest`.
 
 ### Quick start (desktop / JAR)
 
 `java -jar miwayomi-all.jar` (from the
-[Releases](https://github.com/miwayomi/miwayomi/releases) page) just works: it
+[Releases](https://github.com/FatVenom/miwayomi-fork/releases) page) just works: it
 picks a **free port**, starts, and opens your default browser with the real URL.
 The launcher `./miwayomi` (macOS/Linux) / `miwayomi.bat` (Windows) does the same
 and opens a **dedicated app window** (Chrome/Edge `--app`), stopping the server
@@ -890,7 +893,10 @@ Everything is stored in `data/cache/miwayomi.db` (SQLite, WAL mode):
 | ----- | ------------- |
 | `kv_store` | Key-value settings (including resolved hosts `cf_ua_*` and your repository URLs `user_repos`). |
 | `cookies`  | Cloudflare and site cookies, persisted across restarts. |
-| `favorites`| Favorites + last-read chapter per entry. |
+| `favorites`| Favorites (quick access) + last-read chapter per entry. |
+| `library` / `library_categories` | Library entries and their assigned custom category IDs. |
+| `categories` | Custom Anime and Manga categories. |
+| `read_history` | Manga chapter reading history. |
 | `watch_history` | Anime watch progress per episode (resume position, duration, episode number). |
 | `extensions` | Installed extensions (package, name, version, files, install time). |
 

@@ -51,7 +51,7 @@ fun Application.registerMangaApi() {
             val source = call.sourceId().manga(mangaSources) ?: return@get call.respondNotFound()
             val url = call.requiredUrl() ?: return@get call.respondMissingUrl()
             val manga = SManga.create().also { it.url = url }
-            val res = source.getMangaDetails(manga)
+            val res = source.getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga
             if (runCatching { res.url }.getOrNull().isNullOrBlank()) res.url = url
             call.respond(res.toDto())
         }
@@ -60,7 +60,7 @@ fun Application.registerMangaApi() {
             val source = call.sourceId().manga(mangaSources) ?: return@get call.respondNotFound()
             val url = call.requiredUrl() ?: return@get call.respondMissingUrl()
             val manga = SManga.create().also { it.url = url }
-            val chapters = source.getChapterList(manga)
+            val chapters = source.getMangaUpdate(manga, emptyList(), fetchDetails = false, fetchChapters = true).chapters
             call.respond(ChaptersDto(chapters.map { it.toDto() }))
         }
 

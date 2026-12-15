@@ -51,7 +51,7 @@ fun Application.registerAnimeApi() {
             val source = call.sourceId().anime(animeSources) ?: return@get call.respondNotFound()
             val url = call.requiredUrl() ?: return@get call.respondMissingUrl()
             val anime = SAnime.create().also { it.url = url }
-            val res = source.getAnimeDetails(anime)
+            val res = source.getAnimeEpisodeUpdate(anime, emptyList(), fetchDetails = true, fetchEpisodes = false).anime
             if (runCatching { res.url }.getOrNull().isNullOrBlank()) res.url = url
             call.respond(res.toDto())
         }
@@ -60,7 +60,7 @@ fun Application.registerAnimeApi() {
             val source = call.sourceId().anime(animeSources) ?: return@get call.respondNotFound()
             val url = call.requiredUrl() ?: return@get call.respondMissingUrl()
             val anime = SAnime.create().also { it.url = url }
-            val episodes = source.getEpisodeList(anime)
+            val episodes = source.getAnimeEpisodeUpdate(anime, emptyList(), fetchDetails = false, fetchEpisodes = true).episodes
             call.respond(EpisodesDto(episodes.map { it.toDto() }))
         }
 

@@ -16,7 +16,7 @@ import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicReference
 
-const val MIWAYOMI_VERSION = "1.1"
+const val MIWAYOMI_VERSION = "1.2"
 const val MIWAYOMI_REPO = "FatVenom/miwayomi-fork"
 
 @Serializable

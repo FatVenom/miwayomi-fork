@@ -7,12 +7,9 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import miwayomi.api.registerApi
 import miwayomi.api.syncExtensionRegistry
-import miwayomi.builtin.DemoSource
-import miwayomi.builtin.MockCfSource
 import miwayomi.di.AppModule
 import miwayomi.di.ConfigHolder
 import miwayomi.extension.ExtensionManager
-import miwayomi.source.MangaSourceManager
 import miwayomi.update.UpdateManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -48,9 +45,6 @@ fun buildServer(config: ServerConfig): EmbeddedServer<*, *> {
     val loaded = extensionManager.loadAll()
     println("[miwayomi] $loaded extension(s) loaded")
     syncExtensionRegistry(extensionManager)
-
-    Injekt.get<MangaSourceManager>().register(DemoSource())
-    Injekt.get<MangaSourceManager>().register(MockCfSource())
 
     val srv = embeddedServer(Netty, port = config.port, host = config.host) {
         registerApi()

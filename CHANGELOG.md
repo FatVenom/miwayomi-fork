@@ -2,6 +2,29 @@
 
 All notable changes to miwayomi.
 
+## [v1.2] - 2026-12-16
+
+### Added
+- **Browse screen**: dedicated Browse tab separating **Anime** and **Manga** sources into alphabetical language groups (`All`, `English`, etc.), with a multi-select language filter popup, per-source visibility toggles (`POST /api/v1/extensions/sources/toggle`), and `Select all` / `Deselect all` actions.
+- **Categories & Library separation**:
+  - Separate **Library** (`library`, `library_categories`, `/api/v1/library*`) and **Favorites** (`favorites`, `/api/v1/favorites*`) stores — adding to a category (`＋ Add to library`) keeps Favorites clean as a quick-access list for explicitly starred items.
+  - **Categories** management screen under **Settings → Categories** (`/api/v1/categories`) to create, rename, and delete Anime and Manga categories; adding to library auto-creates/uses `Default` when none exist or auto-assigns when only one category exists.
+- **Reading & watch history**: added `read_history` SQLite table and `/api/v1/history/read` API, plus a dedicated **History** view under Favorites showing both Anime watch history and Manga reading history.
+- **Manga `getMangaUpdate` API**: added `SMangaUpdate` and `MangaSource.getMangaUpdate(...)` (with `supervisorScope` fallback to `getMangaDetails`/`getChapterList` for older extensions).
+- **Updated docs links**: pointed website/docs download links (`docs/index.html`, `docs/index.md`, `docs/documentation.html`, `webui/docs.html`) to `FatVenom/miwayomi-fork` releases.
+
+### Changed
+- **Animiru-inspired Extension Manager UI**: split Installed vs. Repositories into clean tabs, added installed search, extension info modal (version, language, `18+` badge), inline per-source configuration (`⚙`) and visibility checkboxes, and an inline uninstall button with confirmation.
+- **Home sidebar**: replaced the source list with **Favorites**, **History**, and custom **Anime / Manga categories** (with `All / Manga / Anime` filter tabs).
+- **API update alignment**: `/api/v1/manga/{id}/details|chapters` and `/api/v1/anime/{id}/details|episodes` now call `getMangaUpdate` / `getAnimeEpisodeUpdate`.
+- **Clean startup**: removed automatic registration of the built-in `Demo` and `MockCF` test sources on startup.
+
+### Fixed
+- **Modern `extensions-lib >= 1.5` compatibility**: fixed `AbstractMethodError` (`mangaDetailsParse`/`chapterListParse`) on extensions such as `ahrigallery-v1.6.1`, and defaulted `url`, `title`, and `name` to `""` (instead of `lateinit var`) on `SMangaImpl`, `SAnimeImpl`, `SChapterImpl`, and `SEpisodeImpl` to prevent `UninitializedPropertyAccessException`.
+- **Bytecode repair (`JarFixer` v6)**: extended `fixPhantomObjectConsumer` (`findDirectStoredTarget`) to resolve `NEW java/lang/Object ... ASTORE/ALOAD ... PUTSTATIC|PUTFIELD|CHECKCAST` patterns in `dex2jar`-converted serializers (`VerifyError` in `r.<clinit>()`), bumping `FIX_MARKER` to `META-INF/miwayomi-jarfixed-v6`.
+
+---
+
 ## [v1.1] - 2026-12-15
 
 ### Added
