@@ -7,8 +7,11 @@ import org.objectweb.asm.Type
 import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.FrameNode
+import org.objectweb.asm.tree.IincInsnNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
+import org.objectweb.asm.tree.IntInsnNode
+import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.JumpInsnNode
 import org.objectweb.asm.tree.LabelNode
 import org.objectweb.asm.tree.LdcInsnNode
@@ -16,6 +19,7 @@ import org.objectweb.asm.tree.LineNumberNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
+import org.objectweb.asm.tree.MultiANewArrayInsnNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
@@ -28,7 +32,7 @@ import java.util.jar.JarOutputStream
 object JarFixer {
 
     private const val OLD_FIX_MARKER = "META-INF/miwayomi-jarfixed"
-    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed-v3"
+    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed-v4"
 
     /** True if [jar] was already processed by [fixStackmapFrames]. */
     fun isFixed(jar: File): Boolean = try {
@@ -85,7 +89,7 @@ object JarFixer {
                 // The other fixers (constructor super-call, phantom `new`, field-new
                 // inference) proved too aggressive: they rewrite valid bytecode in
                 // some extensions and break them with VerifyError.
-                fixWrongInitOwner(cn, needInit, classes)
+                fixWrongInitOwner(cn, needInit, classes, appLoader)
                 fixPhantomObjectConsumer(cn, needInit, classes)
             }
 
@@ -192,43 +196,376 @@ object JarFixer {
         }
     }
 
-    private fun fixWrongInitOwner(cn: ClassNode, needInit: MutableSet<Pair<String, String>>, classes: Map<String, ClassNode>) {
-        cn.methods.forEach { m ->
-            val insns = m.instructions
-            val pending = java.util.ArrayDeque<TypeInsnNode>()
-            var pendingDup: TypeInsnNode? = null
-            var i = 0
-            while (i < insns.size()) {
-                val n = insns[i]
-                when {
-                    n is TypeInsnNode && n.opcode == Opcodes.NEW -> pendingDup = n
-                    n is InsnNode && n.opcode == Opcodes.DUP && pendingDup != null -> {
-                        pending.push(pendingDup)
-                        pendingDup = null
+    private sealed interface SlotVal {
+        data class Uninit(val newInsn: TypeInsnNode) : SlotVal
+        data object UninitThis : SlotVal
+        data object Val1 : SlotVal
+        data object Val2 : SlotVal
+        data object Top : SlotVal
+    }
+
+    private data class SimFrame(
+        val locals: MutableList<SlotVal>,
+        val stack: MutableList<SlotVal>,
+    ) {
+        fun copy(): SimFrame = SimFrame(locals.toMutableList(), stack.toMutableList())
+
+        fun mergeFrom(other: SimFrame): Boolean {
+            var changed = false
+            val maxL = maxOf(locals.size, other.locals.size)
+            while (locals.size < maxL) {
+                locals.add(SlotVal.Top)
+                changed = true
+            }
+            for (i in 0 until other.locals.size) {
+                val merged = mergeSlot(locals[i], other.locals[i])
+                if (merged != locals[i]) {
+                    locals[i] = merged
+                    changed = true
+                }
+            }
+            if (stack.size == other.stack.size) {
+                for (i in stack.indices) {
+                    val merged = mergeSlot(stack[i], other.stack[i])
+                    if (merged != stack[i]) {
+                        stack[i] = merged
+                        changed = true
                     }
-                    n is MethodInsnNode && n.opcode == Opcodes.INVOKESPECIAL && n.name == "<init>" -> {
-                        if (!pending.isEmpty()) {
-                            val newInsn = pending.pop()
-                            val t = newInsn.desc
-                            if (n.owner != t) {
-                                if (t == "java/lang/Object") {
-                                    // dex2jar lost the `new` type and emitted `new Object`,
-                                    // while `<init>` still carries the real constructed class.
-                                    newInsn.desc = n.owner
-                                    needInit.add(n.owner to n.desc)
-                                } else {
-                                    // The receiver of an `invokespecial <init>` that follows a
-                                    // `new T; dup` is an object of type T, so T must own the
-                                    // <init> (the JVM verifier enforces this).
-                                    n.owner = t
-                                    needInit.add(t to n.desc)
+                }
+            }
+            return changed
+        }
+
+        private fun mergeSlot(a: SlotVal, b: SlotVal): SlotVal = when {
+            a == b -> a
+            a is SlotVal.Uninit || b is SlotVal.Uninit -> SlotVal.Top
+            a == SlotVal.Top || b == SlotVal.Top -> SlotVal.Top
+            a == SlotVal.Val2 || b == SlotVal.Val2 -> SlotVal.Top
+            else -> SlotVal.Val1
+        }
+    }
+
+    private fun hasConstructor(
+        owner: String,
+        desc: String,
+        classes: Map<String, ClassNode>,
+        appLoader: ClassLoader,
+    ): Boolean {
+        classes["$owner.class"]?.let { cn ->
+            return cn.methods.any { it.name == "<init>" && it.desc == desc }
+        }
+        return runCatching {
+            val clazz = Class.forName(owner.replace('/', '.'), false, appLoader)
+            clazz.declaredConstructors.any { Type.getConstructorDescriptor(it) == desc }
+        }.getOrDefault(false)
+    }
+
+    private fun fixWrongInitOwner(
+        cn: ClassNode,
+        needInit: MutableSet<Pair<String, String>>,
+        classes: Map<String, ClassNode>,
+        appLoader: ClassLoader,
+    ) {
+        val isEnum = cn.superName == "java/lang/Enum" || (cn.access and Opcodes.ACC_ENUM) != 0
+        cn.methods.forEach { m ->
+            val insns = m.instructions ?: return@forEach
+            val nInsns = insns.size()
+            if (nInsns == 0) return@forEach
+
+            val labelToIdx = HashMap<LabelNode, Int>()
+            for (idx in 0 until nInsns) {
+                val node = insns[idx]
+                if (node is LabelNode) labelToIdx[node] = idx
+            }
+
+            // Build initial entry frame
+            val initLocals = mutableListOf<SlotVal>()
+            if ((m.access and Opcodes.ACC_STATIC) == 0) {
+                initLocals.add(if (m.name == "<init>") SlotVal.UninitThis else SlotVal.Val1)
+            }
+            for (t in Type.getArgumentTypes(m.desc)) {
+                if (t.size == 2) {
+                    initLocals.add(SlotVal.Val2)
+                    initLocals.add(SlotVal.Top)
+                } else {
+                    initLocals.add(SlotVal.Val1)
+                }
+            }
+
+            val frames = arrayOfNulls<SimFrame>(nInsns)
+            val work = java.util.ArrayDeque<Int>()
+            frames[0] = SimFrame(initLocals, mutableListOf())
+            work.add(0)
+
+            val matchedInits = LinkedHashMap<MethodInsnNode, TypeInsnNode>()
+
+            fun enqueue(targetIdx: Int, frame: SimFrame) {
+                if (targetIdx !in 0 until nInsns) return
+                val existing = frames[targetIdx]
+                if (existing == null) {
+                    frames[targetIdx] = frame
+                    work.add(targetIdx)
+                } else if (existing.mergeFrom(frame)) {
+                    work.add(targetIdx)
+                }
+            }
+
+            fun pop1(stack: MutableList<SlotVal>): SlotVal =
+                if (stack.isNotEmpty()) stack.removeAt(stack.size - 1) else SlotVal.Val1
+
+            fun popN(stack: MutableList<SlotVal>, n: Int) {
+                repeat(n) { pop1(stack) }
+            }
+
+            fun pushType(stack: MutableList<SlotVal>, t: Type) {
+                when (t.size) {
+                    2 -> {
+                        stack.add(SlotVal.Val2)
+                        stack.add(SlotVal.Top)
+                    }
+                    1 -> stack.add(SlotVal.Val1)
+                }
+            }
+
+            fun setLocal(locals: MutableList<SlotVal>, idx: Int, v: SlotVal) {
+                while (locals.size <= idx) locals.add(SlotVal.Top)
+                locals[idx] = v
+            }
+
+            var steps = 0
+            val maxSteps = nInsns * 32 + 1024
+            while (work.isNotEmpty() && steps < maxSteps) {
+                steps++
+                val idx = work.removeFirst()
+                val cur = frames[idx]?.copy() ?: continue
+                val insn = insns[idx]
+                val st = cur.stack
+                val loc = cur.locals
+                var fallthrough = true
+                val targets = mutableListOf<Int>()
+
+                when (insn) {
+                    is LabelNode, is LineNumberNode, is FrameNode, is IincInsnNode -> {}
+                    is InsnNode -> when (insn.opcode) {
+                        Opcodes.NOP -> {}
+                        Opcodes.ACONST_NULL,
+                        Opcodes.ICONST_M1, Opcodes.ICONST_0, Opcodes.ICONST_1, Opcodes.ICONST_2,
+                        Opcodes.ICONST_3, Opcodes.ICONST_4, Opcodes.ICONST_5,
+                        Opcodes.FCONST_0, Opcodes.FCONST_1, Opcodes.FCONST_2,
+                        -> st.add(SlotVal.Val1)
+                        Opcodes.LCONST_0, Opcodes.LCONST_1, Opcodes.DCONST_0, Opcodes.DCONST_1 -> {
+                            st.add(SlotVal.Val2); st.add(SlotVal.Top)
+                        }
+                        Opcodes.IALOAD, Opcodes.FALOAD, Opcodes.AALOAD,
+                        Opcodes.BALOAD, Opcodes.CALOAD, Opcodes.SALOAD,
+                        -> { popN(st, 2); st.add(SlotVal.Val1) }
+                        Opcodes.LALOAD, Opcodes.DALOAD -> {
+                            popN(st, 2); st.add(SlotVal.Val2); st.add(SlotVal.Top)
+                        }
+                        Opcodes.IASTORE, Opcodes.FASTORE, Opcodes.AASTORE,
+                        Opcodes.BASTORE, Opcodes.CASTORE, Opcodes.SASTORE,
+                        -> popN(st, 3)
+                        Opcodes.LASTORE, Opcodes.DASTORE -> popN(st, 4)
+                        Opcodes.POP -> pop1(st)
+                        Opcodes.POP2 -> popN(st, 2)
+                        Opcodes.DUP -> { val v = pop1(st); st.add(v); st.add(v) }
+                        Opcodes.DUP_X1 -> {
+                            val v1 = pop1(st); val v2 = pop1(st)
+                            st.add(v1); st.add(v2); st.add(v1)
+                        }
+                        Opcodes.DUP_X2 -> {
+                            val v1 = pop1(st); val v2 = pop1(st); val v3 = pop1(st)
+                            st.add(v1); st.add(v3); st.add(v2); st.add(v1)
+                        }
+                        Opcodes.DUP2 -> {
+                            val v1 = pop1(st); val v2 = pop1(st)
+                            st.add(v2); st.add(v1); st.add(v2); st.add(v1)
+                        }
+                        Opcodes.DUP2_X1 -> {
+                            val v1 = pop1(st); val v2 = pop1(st); val v3 = pop1(st)
+                            st.add(v2); st.add(v1); st.add(v3); st.add(v2); st.add(v1)
+                        }
+                        Opcodes.DUP2_X2 -> {
+                            val v1 = pop1(st); val v2 = pop1(st); val v3 = pop1(st); val v4 = pop1(st)
+                            st.add(v2); st.add(v1); st.add(v4); st.add(v3); st.add(v2); st.add(v1)
+                        }
+                        Opcodes.SWAP -> {
+                            val v1 = pop1(st); val v2 = pop1(st)
+                            st.add(v1); st.add(v2)
+                        }
+                        Opcodes.IADD, Opcodes.FADD, Opcodes.ISUB, Opcodes.FSUB,
+                        Opcodes.IMUL, Opcodes.FMUL, Opcodes.IDIV, Opcodes.FDIV,
+                        Opcodes.IREM, Opcodes.FREM, Opcodes.ISHL, Opcodes.ISHR,
+                        Opcodes.IUSHR, Opcodes.IAND, Opcodes.IOR, Opcodes.IXOR,
+                        Opcodes.FCMPL, Opcodes.FCMPG,
+                        -> { popN(st, 2); st.add(SlotVal.Val1) }
+                        Opcodes.LADD, Opcodes.DADD, Opcodes.LSUB, Opcodes.DSUB,
+                        Opcodes.LMUL, Opcodes.DMUL, Opcodes.LDIV, Opcodes.DDIV,
+                        Opcodes.LREM, Opcodes.DREM, Opcodes.LAND, Opcodes.LOR, Opcodes.LXOR,
+                        -> { popN(st, 4); st.add(SlotVal.Val2); st.add(SlotVal.Top) }
+                        Opcodes.LSHL, Opcodes.LSHR, Opcodes.LUSHR -> {
+                            popN(st, 3); st.add(SlotVal.Val2); st.add(SlotVal.Top)
+                        }
+                        Opcodes.INEG, Opcodes.FNEG,
+                        Opcodes.I2F, Opcodes.F2I, Opcodes.I2B, Opcodes.I2C, Opcodes.I2S,
+                        Opcodes.ARRAYLENGTH,
+                        -> { pop1(st); st.add(SlotVal.Val1) }
+                        Opcodes.LNEG, Opcodes.DNEG, Opcodes.L2D, Opcodes.D2L -> {
+                            popN(st, 2); st.add(SlotVal.Val2); st.add(SlotVal.Top)
+                        }
+                        Opcodes.I2L, Opcodes.I2D, Opcodes.F2L, Opcodes.F2D -> {
+                            pop1(st); st.add(SlotVal.Val2); st.add(SlotVal.Top)
+                        }
+                        Opcodes.L2I, Opcodes.L2F, Opcodes.D2I, Opcodes.D2F -> {
+                            popN(st, 2); st.add(SlotVal.Val1)
+                        }
+                        Opcodes.LCMP, Opcodes.DCMPL, Opcodes.DCMPG -> {
+                            popN(st, 4); st.add(SlotVal.Val1)
+                        }
+                        Opcodes.IRETURN, Opcodes.FRETURN, Opcodes.ARETURN, Opcodes.ATHROW -> {
+                            pop1(st); fallthrough = false
+                        }
+                        Opcodes.LRETURN, Opcodes.DRETURN -> {
+                            popN(st, 2); fallthrough = false
+                        }
+                        Opcodes.RETURN -> fallthrough = false
+                        Opcodes.MONITORENTER, Opcodes.MONITOREXIT -> pop1(st)
+                    }
+                    is IntInsnNode -> when (insn.opcode) {
+                        Opcodes.BIPUSH, Opcodes.SIPUSH -> st.add(SlotVal.Val1)
+                        Opcodes.NEWARRAY -> { pop1(st); st.add(SlotVal.Val1) }
+                    }
+                    is LdcInsnNode -> {
+                        if (insn.cst is Long || insn.cst is Double) {
+                            st.add(SlotVal.Val2); st.add(SlotVal.Top)
+                        } else {
+                            st.add(SlotVal.Val1)
+                        }
+                    }
+                    is VarInsnNode -> when (insn.opcode) {
+                        Opcodes.ILOAD, Opcodes.FLOAD -> st.add(SlotVal.Val1)
+                        Opcodes.ALOAD -> st.add(loc.getOrElse(insn.`var`) { SlotVal.Val1 })
+                        Opcodes.LLOAD, Opcodes.DLOAD -> { st.add(SlotVal.Val2); st.add(SlotVal.Top) }
+                        Opcodes.ISTORE, Opcodes.FSTORE -> { pop1(st); setLocal(loc, insn.`var`, SlotVal.Val1) }
+                        Opcodes.ASTORE -> setLocal(loc, insn.`var`, pop1(st))
+                        Opcodes.LSTORE, Opcodes.DSTORE -> {
+                            popN(st, 2)
+                            setLocal(loc, insn.`var`, SlotVal.Val2)
+                            setLocal(loc, insn.`var` + 1, SlotVal.Top)
+                        }
+                        Opcodes.RET -> fallthrough = false
+                    }
+                    is TypeInsnNode -> when (insn.opcode) {
+                        Opcodes.NEW -> st.add(SlotVal.Uninit(insn))
+                        Opcodes.ANEWARRAY, Opcodes.CHECKCAST, Opcodes.INSTANCEOF -> {
+                            pop1(st); st.add(SlotVal.Val1)
+                        }
+                    }
+                    is FieldInsnNode -> {
+                        val ft = Type.getType(insn.desc)
+                        when (insn.opcode) {
+                            Opcodes.GETSTATIC -> pushType(st, ft)
+                            Opcodes.PUTSTATIC -> popN(st, ft.size)
+                            Opcodes.GETFIELD -> { pop1(st); pushType(st, ft) }
+                            Opcodes.PUTFIELD -> { popN(st, ft.size); pop1(st) }
+                        }
+                    }
+                    is MethodInsnNode -> {
+                        val argSlots = Type.getArgumentTypes(insn.desc).sumOf { it.size }
+                        popN(st, argSlots)
+                        if (insn.opcode != Opcodes.INVOKESTATIC) {
+                            val recv = pop1(st)
+                            if (insn.opcode == Opcodes.INVOKESPECIAL && insn.name == "<init>") {
+                                if (recv is SlotVal.Uninit) {
+                                    matchedInits[insn] = recv.newInsn
+                                    for (s in st.indices) if (st[s] == recv) st[s] = SlotVal.Val1
+                                    for (l in loc.indices) if (loc[l] == recv) loc[l] = SlotVal.Val1
+                                } else if (recv == SlotVal.UninitThis) {
+                                    for (s in st.indices) if (st[s] == SlotVal.UninitThis) st[s] = SlotVal.Val1
+                                    for (l in loc.indices) if (loc[l] == SlotVal.UninitThis) loc[l] = SlotVal.Val1
                                 }
                             }
                         }
+                        pushType(st, Type.getReturnType(insn.desc))
                     }
-                    else -> {}
+                    is InvokeDynamicInsnNode -> {
+                        val argSlots = Type.getArgumentTypes(insn.desc).sumOf { it.size }
+                        popN(st, argSlots)
+                        pushType(st, Type.getReturnType(insn.desc))
+                    }
+                    is MultiANewArrayInsnNode -> {
+                        popN(st, insn.dims); st.add(SlotVal.Val1)
+                    }
+                    is JumpInsnNode -> {
+                        when (insn.opcode) {
+                            Opcodes.IFEQ, Opcodes.IFNE, Opcodes.IFLT, Opcodes.IFGE,
+                            Opcodes.IFGT, Opcodes.IFLE, Opcodes.IFNULL, Opcodes.IFNONNULL,
+                            -> pop1(st)
+                            Opcodes.IF_ICMPEQ, Opcodes.IF_ICMPNE, Opcodes.IF_ICMPLT,
+                            Opcodes.IF_ICMPGE, Opcodes.IF_ICMPGT, Opcodes.IF_ICMPLE,
+                            Opcodes.IF_ACMPEQ, Opcodes.IF_ACMPNE,
+                            -> popN(st, 2)
+                            Opcodes.GOTO -> fallthrough = false
+                            Opcodes.JSR -> st.add(SlotVal.Val1)
+                        }
+                        labelToIdx[insn.label]?.let { targets.add(it) }
+                    }
+                    is TableSwitchInsnNode -> {
+                        pop1(st); fallthrough = false
+                        labelToIdx[insn.dflt]?.let { targets.add(it) }
+                        insn.labels?.forEach { labelToIdx[it]?.let { targets.add(it) } }
+                    }
+                    is LookupSwitchInsnNode -> {
+                        pop1(st); fallthrough = false
+                        labelToIdx[insn.dflt]?.let { targets.add(it) }
+                        insn.labels?.forEach { labelToIdx[it]?.let { targets.add(it) } }
+                    }
                 }
-                i++
+
+                if (fallthrough && idx + 1 < nInsns) {
+                    enqueue(idx + 1, if (targets.isEmpty()) cur else cur.copy())
+                }
+                for (tIdx in targets) {
+                    enqueue(tIdx, cur.copy())
+                }
+                // Propagate into exception handlers covering idx
+                m.tryCatchBlocks?.forEach { tcb ->
+                    val sIdx = labelToIdx[tcb.start] ?: return@forEach
+                    val eIdx = labelToIdx[tcb.end] ?: return@forEach
+                    val hIdx = labelToIdx[tcb.handler] ?: return@forEach
+                    if (idx in sIdx until eIdx) {
+                        val hFrame = SimFrame(loc.toMutableList(), mutableListOf(SlotVal.Val1))
+                        enqueue(hIdx, hFrame)
+                    }
+                }
+            }
+
+            // Apply repairs to every matched (NEW -> <init>) pair
+            for ((initInsn, newInsn) in matchedInits) {
+                val t = newInsn.desc
+                val o = initInsn.owner
+                if (isEnum && m.name == "<clinit>" && t == "java/lang/Enum" && o == "java/lang/Enum") {
+                    newInsn.desc = cn.name
+                    initInsn.owner = cn.name
+                    needInit.add(cn.name to initInsn.desc)
+                    continue
+                }
+                if (o == t) continue
+                if (t == "java/lang/Object" || t == "java/lang/Enum") {
+                    newInsn.desc = o
+                    needInit.add(o to initInsn.desc)
+                } else {
+                    val ownerHas = hasConstructor(o, initInsn.desc, classes, appLoader)
+                    val newHas = hasConstructor(t, initInsn.desc, classes, appLoader)
+                    if (classes.containsKey("$o.class") && ownerHas && !newHas) {
+                        // dex2jar corrupted `new` (e.g. ArrayList) while `<init>` points at the real in-jar class.
+                        newInsn.desc = o
+                        needInit.add(o to initInsn.desc)
+                    } else {
+                        initInsn.owner = t
+                        needInit.add(t to initInsn.desc)
+                    }
+                }
             }
         }
     }
