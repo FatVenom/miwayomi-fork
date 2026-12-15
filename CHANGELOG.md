@@ -2,6 +2,28 @@
 
 All notable changes to miwayomi.
 
+## [Unreleased]
+
+### Added
+- **Authentication front screen & session guard**: added first-run setup and sign-in page (`login.html`), `AuthManager` (PBKDF2-HMAC-SHA256 password hashing, signed `HttpOnly` session cookies persisted in SQLite, Basic Auth support, per-IP login rate limiting), `/api/v1/auth/*` endpoints, Settings account controls (sign out / password change), and `--no-auth` / `--auth-user` / `--auth-pass` (`MIWAYOMI_NO_AUTH`, `MIWAYOMI_USER`, `MIWAYOMI_PASS`).
+- **Auto-update opt-out**: added `--no-update` CLI flag and `MIWAYOMI_NO_UPDATE` env var for custom/forked builds.
+- **Player subtitle tracks**: WebUI `<video>` player now attaches `subtitleTracks` from `VideoDto` via `/api/v1/proxy`.
+
+### Fixed
+- **Bytecode repair (`JarFixer` v5)**:
+  - Added selective `StackMapTable` verification and `COMPUTE_FRAMES` repair with an in-jar `ClassNode`-aware `getCommonSuperClass` resolver (`VerifyError: Expecting a stackmap frame`).
+  - Replaced linear `pendingDup` tracking with a JVM stack/local dataflow tracker (`ASTORE`/`ALOAD`, branches, switches, `try/catch`, constructor-signature disambiguation).
+  - Added repair for `dex2jar` enum `<clinit>()` (`new java/lang/Enum` + `Enum.<init>`), phantom `new java/lang/Object` consumer inference, and abstract `ContinuationImpl` allocations in Kotlin `suspend` functions.
+- **Extension install error handling**: `ExtensionManager` no longer registers `0`-source zombie extensions when instantiation throws, and failed installs clean up downloaded `.apk`/`.jar` files.
+- **Cloudflare UA persistence**: `CloudflareInterceptor` now saves `solution.userAgent` via `CfResolvedUa.set` after FlareSolverr solves a challenge.
+- **HLS / DASH streaming proxy**:
+  - Rewritten playlist/manifest URLs now use `X-Forwarded-Proto` / `X-Forwarded-Host` / `Host` instead of the internal container hostname and port.
+  - `StreamProxy` rewrites all `URI="..."` attributes per line and resolves relative URIs safely when URLs contain query strings with `/`.
+  - Streaming proxy clients clear the 2-minute `callTimeout` so long video streams aren't cut off mid-playback, and `proxyStream` suppresses noisy client-abort disconnect stacktraces.
+- **WebUI player & AniList sync**: destroys previous `hls.js` / `dash.js` instances when switching qualities or leaving the player, preserves timestamp across quality switches, marks episodes `completed` instead of deleting watch history on `ended`, and only triggers AniList progress sync once an episode is completed (≥85% or `ended`).
+
+---
+
 ## [v0.2.9] - 2026-08-13
 
 ### Fixed

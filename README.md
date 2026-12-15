@@ -56,10 +56,11 @@ A lightweight server (Ktor, **JVM 21**) that loads **catalog extensions in the T
 
 ## Features
 
-- **Loads APK extensions from the Tachiyomi/Aniyomi ecosystem** on the JVM (dex → jar with `dex2jar`, classes loaded with a child-first `ClassLoader`). Converted bytecode is **auto-repaired on first load**, and extensions whose repository publishes a clean desktop **JVM jar** use it directly instead of being converted.
+- **Loads APK extensions from the Tachiyomi/Aniyomi ecosystem** on the JVM (dex → jar with `dex2jar`, classes loaded with a child-first `ClassLoader`). Converted bytecode is **auto-repaired on first load** (`JarFixer`: `<init>` owner mismatches, missing `StackMapTable` frames, enum `<clinit>`, and abstract `ContinuationImpl` allocations), and extensions whose repository publishes a clean desktop **JVM jar** use it directly instead of being converted.
 - **Manga**: catalog, search, details, chapters, pages, and image proxy.
-- **Anime**: catalog, details, episodes, video extraction, and **playback of every format**: HLS (hls.js + `/hls` proxy), **DASH .mpd** (dash.js + `/dash`/`/dashseg` proxy with manifest rewriting), and direct MP4/WebM.
+- **Anime**: catalog, details, episodes, video extraction, and **playback of every format**: HLS (hls.js + `/hls` proxy), **DASH .mpd** (dash.js + `/dash`/`/dashseg` proxy with manifest rewriting), external subtitle tracks, and direct MP4/WebM.
 - **Chunked streaming** (does not load large files into RAM) and **full MIME support** (video, audio, subtitles, playlists, and images) even when the CDN sends `application/octet-stream`.
+- **Authentication front screen**: built-in setup & sign-in UI (`login.html`) with PBKDF2-SHA256 passwords, signed `HttpOnly` session cookies, login rate limiting, optional HTTP Basic Auth, and Settings account controls (disable with `--no-auth` or `MIWAYOMI_NO_AUTH=1`).
 - **Cloudflare solving via FlareSolverr** (client `/v1` + interceptor): challenges are solved automatically by FlareSolverr, and the resulting cookies (`cf_clearance`) plus resolved hosts are cached in SQLite for fast reuse.
 - **SQLite persistence**: Cloudflare cookies and resolved hosts survive restarts; also favorites, reading progress, anime watch history, installed extensions, and your repository URLs.
 - **Source settings via API**: exposes the preferences each extension declares (language, quality, domain, ...).
@@ -169,6 +170,19 @@ cd miwayomi
 | `--data`, `-d` | `./data` | Data directory (extensions, prefs, cache). |
 | `--flaresolverr`, `-f` | `http://127.0.0.1:8191` | FlareSolverr URL (blank disables). |
 | `--no-open` | off | Do not open a browser on start (headless). |
+| `--no-update` | off | Disable GitHub auto-update checks (`MIWAYOMI_NO_UPDATE=1`). |
+| `--no-auth` | off | Disable authentication (`MIWAYOMI_NO_AUTH=1`). |
+| `--auth-user` | `admin` (env mode) | Username when managing credentials via env/CLI (`MIWAYOMI_USER`). |
+| `--auth-pass` | unset | Password when managing credentials via env/CLI (`MIWAYOMI_PASS`). |
+
+### Authentication
+
+By default, miwayomi protects the WebUI and `/api/v1/*` endpoints (except `/api/v1/health` and `/api/v1/auth/*`):
+
+- **First-run setup**: if no `MIWAYOMI_PASS` / `--auth-pass` is set, opening the WebUI prompts you to create an admin username and password, stored in SQLite using PBKDF2-HMAC-SHA256.
+- **Environment / CLI mode**: set `MIWAYOMI_USER` + `MIWAYOMI_PASS` (or `--auth-user` + `--auth-pass`) to lock credentials via config.
+- **API access**: sign in via `/api/v1/auth/login` (sets an `HttpOnly` `miwayomi_session` cookie) or pass `Authorization: Basic ...`.
+- **Disable auth**: pass `--no-auth` or set `MIWAYOMI_NO_AUTH=1`.
 
 ### Auto-update
 
@@ -259,7 +273,8 @@ How it works internally:
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/v1/health` | Server status |
+| `GET /api/v1/health` | Server status (public) |
+| `GET /api/v1/auth/status` · `POST /setup` · `POST /login` · `POST /logout` · `POST /password` | Authentication status, first-run setup, session cookie login/logout, password change |
 | `GET /api/v1/sources` | Loaded manga and anime sources |
 | `GET /api/v1/update` | Current version, latest GitHub release, update status |
 | `GET /api/v1/manga/{id}/popular?page=N` | Popular catalog (manga) |

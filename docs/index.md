@@ -222,7 +222,9 @@ you're about to change something.
 ```
 server/src/main/kotlin/miwayomi/
 ├── Main.kt                 Entry point: parses args, wires DI, starts Ktor.
-├── Config.kt               ServerConfig + CLI parsing (--port, --data, --flaresolverr, ...).
+├── Config.kt               ServerConfig + CLI parsing (--port, --data, --flaresolverr, --no-update, --no-auth...).
+├── auth/
+│   └── AuthManager.kt        PBKDF2 passwords, HMAC session cookies, Basic Auth, rate limiting.
 ├── di/
 │   ├── AppModule.kt        Injekt module: registers managers, NetworkHelper, ExtensionManager...
 │   └── ConfigHolder.kt     Holds the parsed config for DI (set before Injekt loads).
@@ -245,7 +247,8 @@ server/src/main/kotlin/miwayomi/
 │   └── MockCfSource.kt     A test source that simulates a Cloudflare challenge.
 └── api/
     ├── ApiRoutes.kt        Thin root: plugins (JSON, status pages), static WebUI,
-    │                       /health, /sources, and registers all sub-routers.
+    │                       /health, /sources, auth guard, and registers sub-routers.
+    ├── AuthRoutes.kt       /api/v1/auth/* setup, login, logout, password, session guard.
     ├── MangaRoutes.kt      Manga endpoints (popular/latest/search/details/chapters/pages).
     ├── AnimeRoutes.kt      Anime endpoints (popular/latest/search/details/episodes/seasons/
     │                       hosters/videos/hosterVideos).
@@ -385,7 +388,12 @@ Base URL: `http://<host>:4567/api/v1` — JSON in, JSON out.
 
 | Method | Path | Purpose |
 | ------ | ---- | ------- |
-| `GET` | `/health` | Liveness + source counts. |
+| `GET` | `/health` | Liveness + source counts (public). |
+| `GET` | `/auth/status` | Authentication status (`enabled`, `configured`, `authenticated`). |
+| `POST` | `/auth/setup` | First-run admin account creation (when unconfigured). |
+| `POST` | `/auth/login` | Sign in with username/password (sets `HttpOnly` session cookie). |
+| `POST` | `/auth/logout` | Clear session cookie. |
+| `POST` | `/auth/password` | Change password and rotate active session tokens. |
 | `GET` | `/sources` | All installed manga & anime sources (with owning package). |
 | `GET` | `/update` | Current version, latest GitHub release, update status. |
 | `GET` | `/manga/{sourceId}/popular?page=` | Popular manga catalog. |
@@ -604,6 +612,10 @@ cd /home/asking/Escritorio/miwayomi
 | `--data`, `-d` | `./data` | Data directory (extensions, prefs, cache). |
 | `--flaresolverr`, `-f` | `http://127.0.0.1:8191` | FlareSolverr URL (blank disables). |
 | `--no-open` | off | Do not open a browser on start (headless). |
+| `--no-update` | off | Disable GitHub auto-update checks (`MIWAYOMI_NO_UPDATE=1`). |
+| `--no-auth` | off | Disable authentication (`MIWAYOMI_NO_AUTH=1`). |
+| `--auth-user` | `admin` (env mode) | Username when credentials are set via env/CLI (`MIWAYOMI_USER`). |
+| `--auth-pass` | unset | Password when credentials are set via env/CLI (`MIWAYOMI_PASS`). |
 
 ### Verify
 
