@@ -132,6 +132,7 @@ class ExtensionManager(
             ExtensionManager::class.java.classLoader,
         )
 
+        var firstError: Throwable? = null
         val instances = mutableListOf<Any>()
         val classesToLoad = meta.sourceClasses + listOfNotNull(meta.factoryClass)
         for (className in classesToLoad) {
@@ -144,12 +145,17 @@ class ExtensionManager(
                     else -> instances.add(instance)
                 }
             } catch (e: Throwable) {
+                if (firstError == null) firstError = e
                 System.err.println("[miwayomi] Error instantiating $className in $jar: ${e}")
                 e.printStackTrace(System.err)
             }
         }
 
         val loaded = registerInstances(extMeta, apk = jar, jar = jar, classLoader = classLoader, instances = instances)
+        if (loaded.manga == 0 && loaded.anime == 0 && firstError != null) {
+            runCatching { classLoader.close() }
+            throw firstError
+        }
         extensions[extMeta.pkgName] = loaded
         println("[miwayomi] Extension (source) loaded: ${extMeta.name} (${extMeta.pkgName}) - manga: ${loaded.manga}, anime: ${loaded.anime}")
         return loaded
@@ -181,6 +187,7 @@ class ExtensionManager(
             ExtensionManager::class.java.classLoader,
         )
 
+        var firstError: Throwable? = null
         val instances = mutableListOf<Any>()
 
         for (className in meta.sourceClasses) {
@@ -195,6 +202,7 @@ class ExtensionManager(
                     else -> instances.add(instance)
                 }
             } catch (e: Throwable) {
+                if (firstError == null) firstError = e
                 System.err.println("[miwayomi] Error instantiating $fqcn: ${e}")
 
                 var cause = e
@@ -218,11 +226,16 @@ class ExtensionManager(
                     else -> instances.add(instance)
                 }
             } catch (e: Throwable) {
+                if (firstError == null) firstError = e
                 System.err.println("[miwayomi] Error in factory $fqcn: ${e}")
             }
         }
 
         val loaded = registerInstances(meta, apk, jar, classLoader, instances)
+        if (loaded.manga == 0 && loaded.anime == 0 && firstError != null) {
+            runCatching { classLoader.close() }
+            throw firstError
+        }
         extensions[meta.pkgName] = loaded
         println("[miwayomi] Extension loaded: ${meta.name} (${meta.pkgName}) - manga: ${loaded.manga}, anime: ${loaded.anime}")
         return loaded

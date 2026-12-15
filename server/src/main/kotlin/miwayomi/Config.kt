@@ -9,6 +9,7 @@ data class ServerConfig(
     val dataDir: File = File("data"),
     val flareSolverrUrl: String? = "http://127.0.0.1:8191",
     val openBrowser: Boolean = true,
+    val autoUpdate: Boolean = System.getenv("MIWAYOMI_NO_UPDATE")?.lowercase() !in setOf("1", "true", "yes"),
 ) {
     val extensionsDir: File get() = File(dataDir, "extensions")
 }
@@ -28,6 +29,7 @@ fun parseArgs(args: Array<String>): ServerConfig {
                 config = config.copy(flareSolverrUrl = url).also { i++ }
             }
             "--no-open" -> config = config.copy(openBrowser = false)
+            "--no-update" -> config = config.copy(autoUpdate = false)
         }
         i++
     }

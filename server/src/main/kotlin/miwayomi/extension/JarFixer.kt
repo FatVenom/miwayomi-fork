@@ -9,11 +9,14 @@ import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.FrameNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
+import org.objectweb.asm.tree.JumpInsnNode
 import org.objectweb.asm.tree.LabelNode
 import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.LineNumberNode
+import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
+import org.objectweb.asm.tree.TableSwitchInsnNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
 import java.io.File
@@ -24,7 +27,8 @@ import java.util.jar.JarOutputStream
 
 object JarFixer {
 
-    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed"
+    private const val OLD_FIX_MARKER = "META-INF/miwayomi-jarfixed"
+    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed-v2"
 
     /** True if [jar] was already processed by [fixStackmapFrames]. */
     fun isFixed(jar: File): Boolean = try {
@@ -35,9 +39,6 @@ object JarFixer {
 
     fun fixStackmapFrames(jar: File) {
         val appLoader = Thread.currentThread().contextClassLoader ?: javaClass.classLoader
-
-        @Suppress("UNUSED_VARIABLE")
-        val loader = java.net.URLClassLoader(arrayOf(jar.toURI().toURL()), appLoader)
         try {
             val classes = LinkedHashMap<String, ClassNode>()
             val originalBytes = HashMap<String, ByteArray>()
@@ -58,7 +59,7 @@ object JarFixer {
                         } catch (_: Throwable) {
                             others.add(entry.name to data)
                         }
-                    } else {
+                    } else if (entry.name != OLD_FIX_MARKER && entry.name != FIX_MARKER) {
                         others.add(entry.name to data)
                     }
                 }
@@ -118,10 +119,11 @@ object JarFixer {
                 }
             }
 
-            // Only classes the fixers actually changed need new stack map frames.
-            // Recomputing frames for untouched classes can break them (VerifyError),
-            // so keep their original bytes.
+            // Only classes the fixers changed, or classes missing required
+            // StackMapTable frames (e.g. dex2jar Java 7+ output), need frame
+            // recomputation. Keep untouched valid classes as original bytes.
             val dirty = HashSet<String>()
+            val needFrames = HashSet<String>()
             classes.forEach { (name, cn) ->
                 val before = plainBefore[name]
                 if (before != null) {
@@ -132,7 +134,11 @@ object JarFixer {
                     }
                     if (after == null || !before.contentEquals(after)) {
                         dirty.add(name)
+                        needFrames.add(name)
                     }
+                }
+                if (hasMissingStackMapFrames(cn)) {
+                    needFrames.add(name)
                 }
             }
 
@@ -144,18 +150,11 @@ object JarFixer {
                     jos.write("fixed\n".toByteArray())
                     jos.closeEntry()
                     classes.forEach { (name, cn) ->
-                        val bytes = if (!dirty.contains(name)) {
-                            // Unchanged class: keep the original bytes untouched.
+                        val bytes = if (!needFrames.contains(name)) {
+                            // Unchanged valid class: keep the original bytes untouched.
                             originalBytes[name]
                         } else {
-                            // The fixer only changes the <init> owner of `new T; dup; ...`
-                            // constructions. Stack map frames store those receivers as
-                            // uninitialized offsets (not the owner's name), so they stay
-                            // valid: preserve the original frames (ClassWriter(0)) instead
-                            // of recomputing them. COMPUTE_FRAMES resolves types through
-                            // the classloader and can emit wrong frames for otherwise-fine
-                            // extensions (VerifyError on load).
-                            ClassWriter(0).apply { cn.accept(this) }.toByteArray()
+                            writeWithFrames(cn, classes, appLoader, originalBytes[name])
                         }
                         if (bytes != null) {
                             jos.putNextEntry(JarEntry(name))
@@ -397,6 +396,142 @@ object JarFixer {
             depth++
         }
         return false
+    }
+
+    private fun hasMissingStackMapFrames(cn: ClassNode): Boolean {
+        if ((cn.version and 0xFFFF) < Opcodes.V1_7) return false
+        for (m in cn.methods) {
+            val insns = m.instructions ?: continue
+            if (insns.size() == 0) continue
+            val targets = HashSet<LabelNode>()
+            for (i in 0 until insns.size()) {
+                when (val n = insns[i]) {
+                    is JumpInsnNode -> targets.add(n.label)
+                    is TableSwitchInsnNode -> {
+                        targets.add(n.dflt)
+                        targets.addAll(n.labels)
+                    }
+                    is LookupSwitchInsnNode -> {
+                        targets.add(n.dflt)
+                        targets.addAll(n.labels)
+                    }
+                }
+            }
+            m.tryCatchBlocks?.forEach { tcb -> targets.add(tcb.handler) }
+            if (targets.isEmpty()) continue
+
+            for (i in 0 until insns.size()) {
+                val n = insns[i]
+                if (n is LabelNode && targets.contains(n)) {
+                    var k = i + 1
+                    var foundFrame = false
+                    while (k < insns.size()) {
+                        val next = insns[k]
+                        when (next) {
+                            is FrameNode -> {
+                                foundFrame = true
+                                break
+                            }
+                            is LabelNode, is LineNumberNode -> k++
+                            else -> break
+                        }
+                    }
+                    if (!foundFrame) return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun writeWithFrames(
+        cn: ClassNode,
+        classes: Map<String, ClassNode>,
+        appLoader: ClassLoader,
+        fallbackBytes: ByteArray?,
+    ): ByteArray? {
+        return try {
+            val cw = JarClassWriter(ClassWriter.COMPUTE_FRAMES, classes, appLoader)
+            cn.accept(cw)
+            cw.toByteArray()
+        } catch (e: Throwable) {
+            try {
+                val cw = JarClassWriter(ClassWriter.COMPUTE_MAXS, classes, appLoader)
+                cn.accept(cw)
+                cw.toByteArray()
+            } catch (_: Throwable) {
+                fallbackBytes ?: runCatching {
+                    ClassWriter(0).apply { cn.accept(this) }.toByteArray()
+                }.getOrNull()
+            }
+        }
+    }
+
+    /**
+     * ASM [ClassWriter] whose [getCommonSuperClass] resolves types against both
+     * the in-memory extension classes and [appLoader] without initializing them.
+     */
+    private class JarClassWriter(
+        flags: Int,
+        private val classes: Map<String, ClassNode>,
+        private val appLoader: ClassLoader,
+    ) : ClassWriter(flags) {
+
+        override fun getCommonSuperClass(type1: String, type2: String): String {
+            if (type1 == type2) return type1
+            if (type1 == "java/lang/Object" || type2 == "java/lang/Object") return "java/lang/Object"
+            if (type1.startsWith("[") || type2.startsWith("[")) return "java/lang/Object"
+
+            if (isAssignable(type1, type2)) return type2
+            if (isAssignable(type2, type1)) return type1
+            if (isInterface(type1) || isInterface(type2)) return "java/lang/Object"
+
+            var cur: String? = type1
+            var depth = 0
+            while (cur != null && cur != "java/lang/Object" && depth < 64) {
+                if (isAssignable(type2, cur)) return cur
+                cur = superNameOf(cur)
+                depth++
+            }
+            return "java/lang/Object"
+        }
+
+        private fun isInterface(internalName: String): Boolean {
+            classes["$internalName.class"]?.let { return (it.access and Opcodes.ACC_INTERFACE) != 0 }
+            return runCatching {
+                Class.forName(internalName.replace('/', '.'), false, appLoader).isInterface
+            }.getOrDefault(false)
+        }
+
+        private fun superNameOf(internalName: String): String? {
+            classes["$internalName.class"]?.let { return it.superName }
+            return runCatching {
+                Class.forName(internalName.replace('/', '.'), false, appLoader)
+                    .superclass?.name?.replace('.', '/')
+            }.getOrNull()
+        }
+
+        private fun interfacesOf(internalName: String): List<String> {
+            classes["$internalName.class"]?.let { return it.interfaces }
+            return runCatching {
+                Class.forName(internalName.replace('/', '.'), false, appLoader)
+                    .interfaces.map { it.name.replace('.', '/') }
+            }.getOrDefault(emptyList())
+        }
+
+        private fun isAssignable(sub: String, sup: String): Boolean {
+            if (sub == sup || sup == "java/lang/Object") return true
+            val visited = HashSet<String>()
+            val queue = java.util.ArrayDeque<String>()
+            queue.add(sub)
+            while (queue.isNotEmpty() && visited.size < 256) {
+                val cur = queue.removeFirst()
+                if (!visited.add(cur)) continue
+                if (cur == sup) return true
+                superNameOf(cur)?.let { queue.add(it) }
+                for (iface in interfacesOf(cur)) queue.add(iface)
+            }
+            return false
+        }
     }
 
     private fun objTypeOf(desc: String): String? =

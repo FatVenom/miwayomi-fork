@@ -8,17 +8,21 @@ fun proxyBase(scheme: String, host: String, port: Int): String {
     return "$scheme://$host$portStr"
 }
 
+private val URI_ATTR_REGEX = Regex("""URI="([^"]*)"""")
+private val DASH_ATTR_REGEX = Regex("""(media|initialization)="([^"]*)"""")
+
 internal fun resolve(base: String, uri: String): String {
     if (uri.startsWith("http://") || uri.startsWith("https://")) return uri
     return try {
-        val b = URI(base)
+        URI(base).resolve(uri).toString()
+    } catch (_: Exception) {
+        val cleanBase = base.substringBefore('#').substringBefore('?')
         if (uri.startsWith("/")) {
-            URI(b.scheme, b.authority, uri, null, null).toString()
+            val b = runCatching { URI(cleanBase) }.getOrNull()
+            if (b != null) "${b.scheme}://${b.authority}$uri" else cleanBase + uri
         } else {
-            URI(base.substringBeforeLast('/') + "/" + uri).normalize().toString()
+            cleanBase.substringBeforeLast('/') + "/" + uri
         }
-    } catch (e: Exception) {
-        base + uri
     }
 }
 
@@ -32,19 +36,18 @@ fun rewritePlaylist(
     return text.lineSequence().joinToString("\n") { line ->
         val trimmed = line.trim()
         when {
-
             trimmed.isNotEmpty() && !trimmed.startsWith("#") -> {
                 proxyUrlFor(resolve(currentUrl, trimmed), sourceId, headersParam, proxyBase)
             }
-
             else -> {
-                val match = Regex("""URI="([^"]*)"""").find(line)
-                if (match != null) {
+                URI_ATTR_REGEX.replace(line) { match ->
                     val uri = match.groupValues[1]
-                    val newUri = proxyUrlFor(resolve(currentUrl, uri), sourceId, headersParam, proxyBase)
-                    line.replace("URI=\"$uri\"", "URI=\"$newUri\"")
-                } else {
-                    line
+                    if (uri.isBlank()) {
+                        match.value
+                    } else {
+                        val newUri = proxyUrlFor(resolve(currentUrl, uri), sourceId, headersParam, proxyBase)
+                        """URI="$newUri""""
+                    }
                 }
             }
         }
@@ -66,12 +69,13 @@ fun rewriteDashManifest(
     headersParam: String,
     proxyBase: String,
 ): String {
-    val baseDir = currentUrl.substringBeforeLast('/') + "/"
+    val cleanUrl = currentUrl.substringBefore('#').substringBefore('?')
+    val baseDir = cleanUrl.substringBeforeLast('/') + "/"
 
-    return text.replace(Regex("""(media|initialization)="([^"]*)"""")) { m ->
+    return DASH_ATTR_REGEX.replace(text) { m ->
         val attr = m.groupValues[1]
         val raw = m.groupValues[2]
-        if (raw.startsWith("http://") || raw.startsWith("https://")) {
+        if (raw.isBlank() || raw.startsWith("http://") || raw.startsWith("https://")) {
             m.value
         } else {
             val proxied = dashSegUrl(baseDir, raw, sourceId, headersParam, proxyBase)

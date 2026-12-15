@@ -27,9 +27,13 @@ fun buildServer(config: ServerConfig): EmbeddedServer<*, *> {
     ConfigHolder.config = config
     Injekt.importModule(AppModule)
 
-    UpdateManager.configure(config.dataDir)
-    UpdateManager.applyPendingUpdate(config.dataDir)
-    UpdateManager.start()
+    if (config.autoUpdate) {
+        UpdateManager.configure(config.dataDir)
+        UpdateManager.applyPendingUpdate(config.dataDir)
+        UpdateManager.start()
+    } else {
+        println("[miwayomi] Auto-update disabled")
+    }
 
     if (config.flareSolverrUrl != null) {
         println("[miwayomi] FlareSolverr enabled at ${config.flareSolverrUrl}")

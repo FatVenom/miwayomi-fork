@@ -48,6 +48,9 @@ class CloudflareInterceptor(
                 null
             }
             val solution = solver.solve(request.url.toString(), request.method, headers, body)
+            if (solution.userAgent.isNotBlank()) {
+                CfResolvedUa.set(request.url.host, solution.userAgent)
+            }
             persistCookies(solution.cookies, request.url)
             buildResponse(request, solution)
         } catch (e: Exception) {

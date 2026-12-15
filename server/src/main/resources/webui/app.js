@@ -17,7 +17,26 @@ let state = {
 // In-app navigation stack (SPA has no real browser history between views)
 let navStack = [];
 function navPush(restore) { navStack.push(restore); }
+function destroyActivePlayers() {
+  if (window.__hlsPlayer) {
+    try { window.__hlsPlayer.destroy(); } catch (_) { }
+    window.__hlsPlayer = null;
+  }
+  if (window.__dashPlayer) {
+    try { window.__dashPlayer.reset(); } catch (_) { }
+    window.__dashPlayer = null;
+  }
+  const video = $("#videoPlayer");
+  if (video) {
+    try { video.pause(); } catch (_) { }
+    video.querySelectorAll("track").forEach((tr) => tr.remove());
+    video.removeAttribute("src");
+    try { video.load(); } catch (_) { }
+  }
+}
+
 function goBack() {
+  destroyActivePlayers();
   if (navStack.length) {
     const restore = navStack.pop();
     if (typeof restore === "function") restore();
@@ -746,9 +765,14 @@ function removeWatchCache(w) {
   watchCache = (watchCache || []).filter((x) => watchEntryKey(x.sourceId, x.animeUrl, x.epUrl) !== watchEntryKey(w.sourceId, w.animeUrl, w.epUrl));
 }
 
-async function saveWatchProgress(time, duration) {
+async function saveWatchProgress(time, duration, completed) {
   const e = currentWatchEntry(); if (!e) return;
-  e.time = Math.max(0, time || 0); e.duration = duration || 0;
+  const dur = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const pos = Number.isFinite(time) && time > 0 ? time : 0;
+  const isCompleted = Boolean(completed) || (dur > 0 && (pos >= dur * 0.85 || dur - pos <= 15));
+  e.time = pos;
+  e.duration = dur;
+  e.completed = isCompleted;
   e.updatedAt = Date.now();
   upsertWatchCache(e);
   try {
@@ -762,7 +786,7 @@ async function saveWatchProgress(time, duration) {
         episodeNumber: e.episodeNumber,
       }),
     });
-    syncToAniList(e);
+    if (e.completed) syncToAniList(e);
   } catch (err) { }
 }
 async function clearWatchProgress() {
@@ -840,7 +864,7 @@ function maybeResume(video) {
   const savedTime = saved.timeSeconds || 0;
   const savedDur = saved.durationSeconds || 0;
   const nearEnd = savedDur > 0 && savedTime > savedDur - 15;
-  if (savedTime < 10 || nearEnd) return;
+  if (saved.completed || savedTime < 10 || nearEnd) return;
   const sec = savedTime;
   const doResume = () => {
     try { if (!video.currentTime || video.currentTime < sec - 2) video.currentTime = sec; } catch (_) { }
@@ -861,8 +885,8 @@ function bindVideoEvents(video) {
     saveWatchProgress(video.currentTime, video.duration);
   });
   video.addEventListener("pause", () => saveWatchProgress(video.currentTime, video.duration));
-  video.addEventListener("ended", () => {
-    clearWatchProgress();
+  video.addEventListener("ended", async () => {
+    await saveWatchProgress(video.duration || video.currentTime, video.duration || 0, true);
     if (localStorage.getItem("miwayomi.autoPlayNext") !== "off") {
       const nx = nextEpisode();
       if (nx) openEpisode(encodeURIComponent(nx.url), nx.name, true);
@@ -1069,10 +1093,29 @@ function renderPlayerEpisodes(eps, currentEnc) {
       </div>`).join("") : `<div class="empty">${escapeHtml(t("detail.noEpisodes"))}</div>`);
 }
 
+function attachSubtitleTracks(video, v, headersEnc) {
+  const subs = Array.isArray(v.subtitleTracks) ? v.subtitleTracks : [];
+  subs.forEach((sub, idx) => {
+    if (!sub || !sub.url) return;
+    const tr = document.createElement("track");
+    tr.kind = "subtitles";
+    tr.label = sub.lang || `Subtitle ${idx + 1}`;
+    tr.srclang = (sub.lang || "und").slice(0, 8);
+    tr.src = `/api/v1/proxy?sourceId=${state.activeSource.id}&url=${encodeURIComponent(sub.url)}&headers=${headersEnc}`;
+    if (idx === 0) tr.default = true;
+    video.appendChild(tr);
+  });
+}
+
 function playVideo(i) {
   const videos = window.__videos || [];
   const v = videos[i];
   if (!v) return;
+  const video = $("#videoPlayer");
+  if (!video) return;
+  const switchAt = video.currentTime && video.currentTime > 5 ? video.currentTime : null;
+  destroyActivePlayers();
+
   const headers = v.headers ? Object.entries(v.headers).map(([k, val]) => `${k}: ${val}`).join("\n") : "";
   const url = encodeURIComponent(v.videoUrl || "");
   const headersEnc = encodeURIComponent(headers);
@@ -1081,25 +1124,38 @@ function playVideo(i) {
   const dashProxy = `/api/v1/dash?sourceId=${state.activeSource.id}&url=${url}&headers=${headersEnc}`;
   const label = $("#playingLabel");
   if (label) label.textContent = t("player.playing", v.videoTitle || t("player.video"));
-  const video = $("#videoPlayer");
-  if (!video) return;
   setQualityActive(i);
   bindVideoEvents(video);
-  maybeResume(video);
+  attachSubtitleTracks(video, v, headersEnc);
+
+  if (switchAt != null) {
+    const restoreSwitch = () => {
+      try { video.currentTime = switchAt; } catch (_) { }
+      attemptPlay(video);
+    };
+    video.addEventListener("loadedmetadata", restoreSwitch, { once: true });
+  } else {
+    maybeResume(video);
+  }
+
   const videoUrl = v.videoUrl || "";
   const isHls = videoUrl.includes(".m3u8");
   const isDash = videoUrl.includes(".mpd");
 
   if (isDash && window.dashjs) {
     const player = dashjs.MediaPlayer().create();
-    player.initialize(video, v.videoUrl, true);
-    player.on(dashjs.MediaPlayer.events.ERROR, (e) => {
-      if (e && e.error && (e.error.code === 27 || e.error.code === 25)) {
-        try { player.reset(); } catch (_) { }
-        const p2 = dashjs.MediaPlayer().create();
-        p2.initialize(video, dashProxy, true);
-      }
-    });
+    const initialDashUrl = headers ? dashProxy : v.videoUrl;
+    player.initialize(video, initialDashUrl, true);
+    if (!headers) {
+      player.on(dashjs.MediaPlayer.events.ERROR, (e) => {
+        if (e && e.error && (e.error.code === 27 || e.error.code === 25)) {
+          try { player.reset(); } catch (_) { }
+          const p2 = dashjs.MediaPlayer().create();
+          p2.initialize(video, dashProxy, true);
+          window.__dashPlayer = p2;
+        }
+      });
+    }
     window.__dashPlayer = player;
   } else if (isHls && window.Hls && Hls.isSupported()) {
     const hls = new Hls({ maxBufferLength: 60 });
@@ -1112,6 +1168,7 @@ function playVideo(i) {
         else video.controls = true;
       }
     });
+    window.__hlsPlayer = hls;
   } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
     video.src = hlsProxy;
   } else {

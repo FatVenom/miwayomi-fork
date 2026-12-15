@@ -269,6 +269,7 @@ fun Application.registerExtensionApi() {
             // which corrupts R8 output (bad `invokespecial <init>` owners) and
             // breaks the extension with a VerifyError. If the repo has no jar,
             // fall back to conversion.
+            var downloadedJar: File? = null
             if (repoBase != null) {
                 val jarName = destName.substringBeforeLast('.').plus(".jar")
                 val jarUrl = "$repoBase/jar/$jarName"
@@ -288,6 +289,7 @@ fun Application.registerExtensionApi() {
                             jarDest.writeBytes(jarBytes)
                             jarTmp.delete()
                         }
+                        downloadedJar = jarDest
                         println("[miwayomi] downloaded desktop jar $jarName for $destName")
                     } else {
                         jarResponse.close()
@@ -298,6 +300,9 @@ fun Application.registerExtensionApi() {
             val loaded = try {
                 extensionManager.load(dest)
             } catch (e: Throwable) {
+                runCatching { dest.delete() }
+                runCatching { downloadedJar?.delete() }
+                runCatching { File(extensionsDir, dest.nameWithoutExtension + ".jar").delete() }
                 val root = generateSequence(e) { it.cause }.lastOrNull() ?: e
                 return@post call.respond(HttpStatusCode.InternalServerError, InstallResultDto(ok = false, error = root.message ?: e.message ?: "error loading"))
             }
