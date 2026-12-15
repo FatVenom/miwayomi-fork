@@ -51,14 +51,13 @@ jobs:
             --win-menu `
             --win-shortcut `
             --dest dist
+          Copy-Item server/build/libs/miwayomi-all.jar dist/miwayomi-all.jar
 
       - name: Upload standalone artifacts
         uses: actions/upload-artifact@v4
         with:
           name: miwayomi-windows-standalone
-          path: |
-            dist/miwayomi-*.exe
-            server/build/libs/miwayomi-all.jar
+          path: dist/*
 
   installer-nojre:
     runs-on: ubuntu-latest
@@ -111,4 +110,6 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: release-assets/*
+          files: |
+            release-assets/*.exe
+            release-assets/*.jar
