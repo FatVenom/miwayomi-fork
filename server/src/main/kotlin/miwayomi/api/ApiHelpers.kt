@@ -8,7 +8,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
+import io.ktor.utils.io.ClosedWriteChannelException
 import io.ktor.utils.io.writeFully
+import io.ktor.util.cio.ChannelWriteException
 import miwayomi.source.AnimeSourceManager
 import miwayomi.source.MangaSourceManager
 
@@ -58,7 +60,24 @@ internal suspend fun ApplicationCall.proxyStream(
                 runCatching { input.close() }
             }
         }
+    } catch (e: Throwable) {
+        if (!isClientDisconnect(e)) throw e
     } finally {
         upstream.close()
     }
+}
+
+private fun isClientDisconnect(e: Throwable): Boolean {
+    var cur: Throwable? = e
+    while (cur != null) {
+        if (cur is ClosedWriteChannelException || cur is ChannelWriteException) return true
+        val name = cur.javaClass.simpleName
+        if (name == "StacklessClosedChannelException" || name == "ClosedChannelException") return true
+        val msg = cur.message?.lowercase().orEmpty()
+        if (msg.contains("broken pipe") || msg.contains("connection reset") || msg.contains("cannot write to channel")) {
+            return true
+        }
+        cur = cur.cause
+    }
+    return false
 }

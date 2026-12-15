@@ -6,6 +6,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
@@ -112,8 +113,7 @@ fun Application.registerStreamingApi() {
             if (isPlaylist) {
                 val text = response.body.string()
                 response.close()
-                val local = call.request.local
-                val base = proxyBase(local.scheme, local.localHost, local.localPort)
+                val base = call.externalProxyBase()
                 val rewritten = rewritePlaylist(text, sourceId, url, headersParam, base)
                 call.respondText(
                     text = rewritten,
@@ -144,8 +144,7 @@ fun Application.registerStreamingApi() {
             if (isDash) {
                 val text = response.body.string()
                 response.close()
-                val local = call.request.local
-                val base = proxyBase(local.scheme, local.localHost, local.localPort)
+                val base = call.externalProxyBase()
                 val rewritten = rewriteDashManifest(text, sourceId, url, headersParam, base)
                 call.respondText(
                     text = rewritten,
@@ -182,4 +181,14 @@ fun Application.registerStreamingApi() {
             call.proxyStream(response, inferContentType(url, response.header("Content-Type")), status)
         }
     }
+}
+
+private fun ApplicationCall.externalProxyBase(): String {
+    val proto = request.headers["X-Forwarded-Proto"]?.substringBefore(',')?.trim()?.takeIf { it.isNotBlank() }
+        ?: request.local.scheme
+    val hostHeader = (request.headers["X-Forwarded-Host"] ?: request.headers["Host"])
+        ?.substringBefore(',')?.trim()?.takeIf { it.isNotBlank() }
+    if (hostHeader != null) return "$proto://$hostHeader"
+    val local = request.local
+    return proxyBase(local.scheme, local.localHost, local.localPort)
 }

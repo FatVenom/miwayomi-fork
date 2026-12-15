@@ -9,6 +9,7 @@ import okhttp3.Headers
 import okhttp3.OkHttpClient
 import java.net.URI
 import java.net.URLDecoder
+import java.util.concurrent.TimeUnit
 
 fun parseHeadersParam(raw: String?): Map<String, String> {
     if (raw.isNullOrBlank()) return emptyMap()
@@ -49,11 +50,15 @@ fun buildClientAndHeaders(
         client = network.client
         baseHeaders = Headers.Builder().build()
     }
+    val streamClient = client.newBuilder()
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
     val headers = Headers.Builder().apply {
         baseHeaders.forEach { (k, v) -> add(k, v) }
         custom.forEach { (k, v) -> set(k, v) }
     }.build()
-    return client to headers
+    return streamClient to headers
 }
 
 fun normalizeVideoUrl(url: String?): String? {
