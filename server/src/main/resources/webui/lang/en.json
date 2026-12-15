@@ -129,5 +129,16 @@
   "player.autoSource": "Auto-select video source",
   "player.resuming": "Resuming at {0}",
   "player.restart": "Restart episode",
-  "player.continueWatching": "Continue watching"
+  "player.continueWatching": "Continue watching",
+
+  "auth.title": "Account",
+  "auth.signedInAs": "Signed in as {0}",
+  "auth.sessionActive": "Session protected",
+  "auth.managedByEnv": "Credentials managed by env/CLI",
+  "auth.signOut": "Sign out",
+  "auth.changePass": "Change password",
+  "auth.currentPass": "Current password",
+  "auth.newPass": "New password",
+  "auth.fillBoth": "Enter current and new password.",
+  "auth.passUpdated": "Password updated."
 }

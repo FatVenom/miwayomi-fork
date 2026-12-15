@@ -15,6 +15,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
+import miwayomi.auth.AuthManager
 import miwayomi.extension.ExtensionManager
 import miwayomi.source.AnimeSourceManager
 import miwayomi.source.MangaSourceManager
@@ -49,6 +50,10 @@ fun Application.registerApi() {
             )
         }
     }
+
+    val auth = AuthManager()
+    installAuthGuard(auth)
+    registerAuthApi(auth)
 
     routing {
         // Startup gate: shown before the WebUI. It checks for updates and only

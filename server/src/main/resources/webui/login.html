@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>miwayomi · Sign in</title>
+<style>
+  :root {
+    --bg: #0b0b0f;
+    --panel: #16161d;
+    --panel2: #1d1d26;
+    --border: #2b2b36;
+    --text: #f2f2f7;
+    --muted: #9a9aa8;
+    --accent: #f47521;
+    --accent-hi: #ff8c3b;
+    --accent-dim: rgba(244, 117, 33, 0.16);
+    --danger: #ff4d5e;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    background:
+      radial-gradient(640px 360px at 50% 18%, rgba(244, 117, 33, 0.14), transparent 70%),
+      var(--bg);
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .auth-card {
+    width: 100%;
+    max-width: 400px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 32px 28px 28px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  }
+  .auth-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 22px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+  }
+  .brand img {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    object-fit: cover;
+  }
+  .brand span { color: var(--accent); }
+  select {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 6px 8px;
+    font-size: 12.5px;
+    outline: none;
+  }
+  h1 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .sub {
+    margin: 0 0 22px;
+    font-size: 13.5px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+  .field { margin-bottom: 14px; }
+  .field label {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .field input {
+    width: 100%;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--text);
+    padding: 11px 13px;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .field input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-dim);
+  }
+  .toggle-pw {
+    position: absolute;
+    right: 10px;
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 12.5px;
+    padding: 4px 6px;
+  }
+  .toggle-pw:hover { color: var(--text); }
+  .remember {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--muted);
+    margin: 6px 0 18px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .remember input { accent-color: var(--accent); width: 15px; height: 15px; }
+  .btn-submit {
+    width: 100%;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 14.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s, opacity 0.15s;
+  }
+  .btn-submit:hover { background: var(--accent-hi); }
+  .btn-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+  .err {
+    display: none;
+    background: rgba(255, 77, 94, 0.12);
+    border: 1px solid rgba(255, 77, 94, 0.4);
+    color: #ff8a95;
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-size: 13px;
+    margin-bottom: 16px;
+  }
+  .err.show { display: block; }
+  .loading-state {
+    text-align: center;
+    padding: 28px 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+</style>
+</head>
+<body>
+  <div class="auth-card">
+    <div class="auth-head">
+      <div class="brand"><img src="/logov1.png" alt="miwayomi">miwayomi<span>.</span></div>
+      <select id="langSelect" aria-label="Language">
+        <option value="en">EN</option>
+        <option value="es">ES</option>
+      </select>
+    </div>
+    <div id="loadingBox" class="loading-state">Loading...</div>
+    <form id="authForm" style="display:none" novalidate>
+      <h1 id="formTitle">Sign in</h1>
+      <p class="sub" id="formSub"></p>
+      <div class="err" id="errBox"></div>
+      <div class="field">
+        <label for="username" id="lblUser">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="password" id="lblPass">Password</label>
+        <div class="input-wrap">
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button type="button" class="toggle-pw" id="togglePw">Show</button>
+        </div>
+      </div>
+      <div class="field" id="confirmWrap" style="display:none">
+        <label for="confirmPassword" id="lblConfirm">Confirm password</label>
+        <input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password">
+      </div>
+      <label class="remember">
+        <input type="checkbox" id="rememberMe" checked>
+        <span id="lblRemember">Keep me signed in</span>
+      </label>
+      <button type="submit" class="btn-submit" id="submitBtn">Sign in</button>
+    </form>
+  </div>
+
+<script>
+(function () {
+  var TEXT = {
+    en: {
+      loading: "Checking session...",
+      signInTitle: "Sign in",
+      signInSub: "Enter your credentials to access miwayomi.",
+      signInBtn: "Sign in",
+      signingIn: "Signing in...",
+      setupTitle: "Create admin account",
+      setupSub: "Set up a username and password to protect your miwayomi server.",
+      setupBtn: "Create account",
+      creating: "Creating account...",
+      username: "Username",
+      password: "Password",
+      confirm: "Confirm password",
+      remember: "Keep me signed in",
+      show: "Show",
+      hide: "Hide",
+      errMissing: "Enter both username and password.",
+      errMismatch: "Passwords do not match.",
+      errShort: "Password must be at least 4 characters.",
+      errGeneric: "Authentication failed."
+    },
+    es: {
+      loading: "Comprobando sesión...",
+      signInTitle: "Iniciar sesión",
+      signInSub: "Introduce tus credenciales para acceder a miwayomi.",
+      signInBtn: "Entrar",
+      signingIn: "Entrando...",
+      setupTitle: "Crear cuenta de administrador",
+      setupSub: "Configura un usuario y contraseña para proteger tu servidor miwayomi.",
+      setupBtn: "Crear cuenta",
+      creating: "Creando cuenta...",
+      username: "Usuario",
+      password: "Contraseña",
+      confirm: "Confirmar contraseña",
+      remember: "Mantener sesión iniciada",
+      show: "Mostrar",
+      hide: "Ocultar",
+      errMissing: "Introduce usuario y contraseña.",
+      errMismatch: "Las contraseñas no coinciden.",
+      errShort: "La contraseña debe tener al menos 4 caracteres.",
+      errGeneric: "Error de autenticación."
+    }
+  };
+
+  var lang = localStorage.getItem("miwayomi.lang") || "en";
+  if (!TEXT[lang]) lang = "en";
+  var t = TEXT[lang];
+  var mode = "login";
+
+  var langSel = document.getElementById("langSelect");
+  var loadingBox = document.getElementById("loadingBox");
+  var form = document.getElementById("authForm");
+  var formTitle = document.getElementById("formTitle");
+  var formSub = document.getElementById("formSub");
+  var errBox = document.getElementById("errBox");
+  var userInput = document.getElementById("username");
+  var passInput = document.getElementById("password");
+  var confirmWrap = document.getElementById("confirmWrap");
+  var confirmInput = document.getElementById("confirmPassword");
+  var rememberCb = document.getElementById("rememberMe");
+  var submitBtn = document.getElementById("submitBtn");
+  var togglePw = document.getElementById("togglePw");
+
+  function applyLang() {
+    t = TEXT[lang] || TEXT.en;
+    document.documentElement.lang = lang;
+    loadingBox.textContent = t.loading;
+    document.getElementById("lblUser").textContent = t.username;
+    document.getElementById("lblPass").textContent = t.password;
+    document.getElementById("lblConfirm").textContent = t.confirm;
+    document.getElementById("lblRemember").textContent = t.remember;
+    togglePw.textContent = passInput.type === "password" ? t.show : t.hide;
+    if (mode === "setup") {
+      formTitle.textContent = t.setupTitle;
+      formSub.textContent = t.setupSub;
+      submitBtn.textContent = t.setupBtn;
+    } else {
+      formTitle.textContent = t.signInTitle;
+      formSub.textContent = t.signInSub;
+      submitBtn.textContent = t.signInBtn;
+    }
+  }
+
+  langSel.value = lang;
+  langSel.addEventListener("change", function () {
+    lang = langSel.value;
+    localStorage.setItem("miwayomi.lang", lang);
+    applyLang();
+  });
+
+  togglePw.addEventListener("click", function () {
+    var hidden = passInput.type === "password";
+    passInput.type = hidden ? "text" : "password";
+    togglePw.textContent = hidden ? t.hide : t.show;
+  });
+
+  function showErr(msg) {
+    errBox.textContent = msg;
+    errBox.classList.add("show");
+  }
+  function clearErr() {
+    errBox.textContent = "";
+    errBox.classList.remove("show");
+  }
+
+  applyLang();
+
+  fetch("/api/v1/auth/status")
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (!d.enabled || d.authenticated) {
+        location.replace("/index.html");
+        return;
+      }
+      mode = d.configured ? "login" : "setup";
+      confirmWrap.style.display = mode === "setup" ? "block" : "none";
+      passInput.autocomplete = mode === "setup" ? "new-password" : "current-password";
+      if (mode === "setup" && !userInput.value) userInput.value = "admin";
+      applyLang();
+      loadingBox.style.display = "none";
+      form.style.display = "block";
+      (mode === "setup" ? passInput : userInput).focus();
+    })
+    .catch(function () {
+      loadingBox.style.display = "none";
+      form.style.display = "block";
+      applyLang();
+    });
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    clearErr();
+    var username = userInput.value.trim();
+    var password = passInput.value;
+    if (!username || !password) { showErr(t.errMissing); return; }
+    if (mode === "setup") {
+      if (password.length < 4) { showErr(t.errShort); return; }
+      if (password !== confirmInput.value) { showErr(t.errMismatch); return; }
+    }
+    submitBtn.disabled = true;
+    submitBtn.textContent = mode === "setup" ? t.creating : t.signingIn;
+    var endpoint = mode === "setup" ? "/api/v1/auth/setup" : "/api/v1/auth/login";
+    fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: username,
+        password: password,
+        rememberMe: !!rememberCb.checked
+      })
+    })
+      .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+      .then(function (res) {
+        if (res.ok && res.body && res.body.ok) {
+          location.replace("/index.html");
+          return;
+        }
+        submitBtn.disabled = false;
+        applyLang();
+        showErr((res.body && res.body.error) || t.errGeneric);
+      })
+      .catch(function () {
+        submitBtn.disabled = false;
+        applyLang();
+        showErr(t.errGeneric);
+      });
+  });
+})();
+</script>
+</body>
+</html>

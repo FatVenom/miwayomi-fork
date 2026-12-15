@@ -10,6 +10,9 @@ data class ServerConfig(
     val flareSolverrUrl: String? = "http://127.0.0.1:8191",
     val openBrowser: Boolean = true,
     val autoUpdate: Boolean = System.getenv("MIWAYOMI_NO_UPDATE")?.lowercase() !in setOf("1", "true", "yes"),
+    val authEnabled: Boolean = System.getenv("MIWAYOMI_NO_AUTH")?.lowercase() !in setOf("1", "true", "yes"),
+    val authUser: String? = System.getenv("MIWAYOMI_USER")?.takeIf { it.isNotBlank() },
+    val authPass: String? = System.getenv("MIWAYOMI_PASS")?.takeIf { it.isNotBlank() },
 ) {
     val extensionsDir: File get() = File(dataDir, "extensions")
 }
@@ -30,6 +33,9 @@ fun parseArgs(args: Array<String>): ServerConfig {
             }
             "--no-open" -> config = config.copy(openBrowser = false)
             "--no-update" -> config = config.copy(autoUpdate = false)
+            "--no-auth" -> config = config.copy(authEnabled = false)
+            "--auth-user" -> config = config.copy(authUser = args.getOrNull(i + 1)?.takeIf { it.isNotBlank() }).also { i++ }
+            "--auth-pass" -> config = config.copy(authPass = args.getOrNull(i + 1)?.takeIf { it.isNotBlank() }).also { i++ }
         }
         i++
     }

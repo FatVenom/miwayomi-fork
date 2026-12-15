@@ -38,6 +38,11 @@ fun buildServer(config: ServerConfig): EmbeddedServer<*, *> {
     if (config.flareSolverrUrl != null) {
         println("[miwayomi] FlareSolverr enabled at ${config.flareSolverrUrl}")
     }
+    when {
+        !config.authEnabled -> println("[miwayomi] Authentication disabled")
+        config.authPass != null -> println("[miwayomi] Authentication enabled (managed via env/CLI)")
+        else -> println("[miwayomi] Authentication enabled (web setup / SQLite)")
+    }
 
     val extensionManager = Injekt.get<ExtensionManager>()
     val loaded = extensionManager.loadAll()

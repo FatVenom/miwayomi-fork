@@ -83,6 +83,10 @@ function setLang(lang) {
 
 async function getJSON(url) {
   const res = await fetch(url);
+  if (res.status === 401) {
+    location.replace("/login.html");
+    throw new Error("Unauthorized");
+  }
   if (res.ok) return res.json();
   let body = null;
   try { body = await res.json(); } catch (e) { }
@@ -1206,6 +1210,23 @@ function openSettings() {
         <div class="st-lbl"><b>${escapeHtml(t("settings.extensionsDir"))}</b><span>${escapeHtml(t("settings.extensionsDirHint"))}</span></div>
       </div>
     </div>
+    ${state.auth && state.auth.enabled ? `
+    <div class="settings-group">
+      <h4>${escapeHtml(t("auth.title"))}</h4>
+      <div class="setting-row">
+        <div class="st-lbl"><b>${escapeHtml(t("auth.signedInAs", state.auth.username || "admin"))}</b><span>${escapeHtml(state.auth.lockedByEnv ? t("auth.managedByEnv") : t("auth.sessionActive"))}</span></div>
+        <button class="btn-danger" onclick="logout()">${escapeHtml(t("auth.signOut"))}</button>
+      </div>
+      ${!state.auth.lockedByEnv ? `
+      <div class="setting-row" style="flex-wrap:wrap;gap:8px">
+        <div class="st-lbl"><b>${escapeHtml(t("auth.changePass"))}</b><span id="authPassMsg"></span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <input id="curPassInput" type="password" placeholder="${escapeHtml(t("auth.currentPass"))}" style="max-width:140px">
+          <input id="newPassInput" type="password" placeholder="${escapeHtml(t("auth.newPass"))}" style="max-width:140px">
+          <button class="btn-primary" onclick="changePassword()">${escapeHtml(t("common.save"))}</button>
+        </div>
+      </div>` : ""}
+    </div>` : ""}
     <div class="settings-group">
       <h4>${escapeHtml(t("anilist.title"))}</h4>
       <div class="setting-row">
@@ -1606,8 +1627,47 @@ function dismissUpdate() {
 
 /* ---------------- Boot ---------------- */
 
+async function logout() {
+  try { await fetch(`${api}/auth/logout`, { method: "POST" }); } catch (e) { }
+  location.replace("/login.html");
+}
+
+async function changePassword() {
+  const cur = $("#curPassInput")?.value || "";
+  const nw = $("#newPassInput")?.value || "";
+  const msg = $("#authPassMsg");
+  if (!cur || !nw) { if (msg) msg.textContent = t("auth.fillBoth"); return; }
+  try {
+    const res = await fetch(`${api}/auth/password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPassword: cur, newPassword: nw }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      if ($("#curPassInput")) $("#curPassInput").value = "";
+      if ($("#newPassInput")) $("#newPassInput").value = "";
+      if (msg) msg.textContent = t("auth.passUpdated");
+    } else {
+      if (msg) msg.textContent = d.error || t("common.unknown");
+    }
+  } catch (e) {
+    if (msg) msg.textContent = e.message;
+  }
+}
+
 (async function boot() {
   handleAniListHash();
+  try {
+    const a = await fetch(`${api}/auth/status`).then((r) => r.json());
+    state.auth = a;
+    if (a && a.enabled && !a.authenticated) {
+      location.replace("/login.html");
+      return;
+    }
+    const lb = $("#logoutBtn");
+    if (lb && a && a.enabled) lb.style.display = "flex";
+  } catch (e) { }
   await loadI18n(currentLang());
   const sel = $("#langSelect");
   if (sel) sel.value = currentLang();

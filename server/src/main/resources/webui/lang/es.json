@@ -129,5 +129,16 @@
   "player.autoSource": "Seleccionar fuente de video automáticamente",
   "player.resuming": "Continuando en {0}",
   "player.restart": "Reiniciar episodio",
-  "player.continueWatching": "Seguir viendo"
+  "player.continueWatching": "Seguir viendo",
+
+  "auth.title": "Cuenta",
+  "auth.signedInAs": "Sesión iniciada como {0}",
+  "auth.sessionActive": "Sesión protegida",
+  "auth.managedByEnv": "Credenciales gestionadas por env/CLI",
+  "auth.signOut": "Cerrar sesión",
+  "auth.changePass": "Cambiar contraseña",
+  "auth.currentPass": "Contraseña actual",
+  "auth.newPass": "Nueva contraseña",
+  "auth.fillBoth": "Introduce la contraseña actual y la nueva.",
+  "auth.passUpdated": "Contraseña actualizada."
 }

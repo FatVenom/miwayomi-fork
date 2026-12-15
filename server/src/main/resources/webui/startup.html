@@ -146,9 +146,13 @@
   var tries = 0;
   function poll() {
     fetch("/api/v1/update")
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (r.status === 401) { location.replace("/login.html"); return null; }
+        return r.json();
+      })
       .then(function (d) {
-        if (d && d.latestVersion != null) { handle(d); return; }
+        if (!d) return;
+        if (d.latestVersion != null) { handle(d); return; }
         if (tries++ < 8) { setTimeout(poll, 400); return; } // ~3.5s cap
         location.href = "/index.html";
       })
@@ -157,7 +161,16 @@
         location.href = "/index.html";
       });
   }
-  poll();
+  fetch("/api/v1/auth/status")
+    .then(function (r) { return r.json(); })
+    .then(function (a) {
+      if (a && a.enabled && !a.authenticated) {
+        location.replace("/login.html");
+        return;
+      }
+      poll();
+    })
+    .catch(function () { poll(); });
 })();
 </script>
 </body>

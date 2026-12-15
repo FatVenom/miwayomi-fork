@@ -21,6 +21,7 @@
     <input id="globalSearch" type="text" placeholder="Search..." onkeydown="if(event.key==='Enter')globalSearchGo()">
   </div>
   <div class="top-actions">
+    <button class="icon-btn" id="logoutBtn" title="Sign out" onclick="logout()" style="display:none">⎋</button>
     <button class="icon-btn" title="Settings" onclick="openSettings()">⚙</button>
     <select id="langSelect" onchange="setLang(this.value)" title="Language">
       <option value="en">English</option>
