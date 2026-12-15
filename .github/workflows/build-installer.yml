@@ -25,12 +25,15 @@ jobs:
         shell: bash
         run: ./gradlew :server:shadowJar --no-daemon
 
-      - name: Derive version from tag
+      - name: Derive version
         id: ver
         shell: bash
         run: |
-          V="${GITHUB_REF_NAME#v}"
-          [ -z "$V" ] && V="1.1"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="1.1"
+          fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
       - name: Package installer with jpackage
@@ -57,6 +60,15 @@ jobs:
             dist/miwayomi-*.exe
             server/build/libs/miwayomi-all.jar
 
+      - name: Upload workflow artifacts (manual dispatch)
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: miwayomi-windows-standalone
+          path: |
+            dist/miwayomi-*.exe
+            server/build/libs/miwayomi-all.jar
+
   installer-nojre:
     runs-on: ubuntu-latest
     steps:
@@ -72,11 +84,14 @@ jobs:
       - name: Install NSIS
         run: sudo apt-get update && sudo apt-get install -y nsis
 
-      - name: Derive version from tag
+      - name: Derive version
         id: ver
         run: |
-          V="${GITHUB_REF_NAME#v}"
-          [ -z "$V" ] && V="1.1"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="1.1"
+          fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
       - name: Build fat JAR and lightweight Windows installer (-nojre)
@@ -90,3 +105,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: packaging/dist/miwayomi-setup-*-nojre.exe
+
+      - name: Upload workflow artifact (manual dispatch)
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: miwayomi-windows-nojre
+          path: packaging/dist/miwayomi-setup-*-nojre.exe
