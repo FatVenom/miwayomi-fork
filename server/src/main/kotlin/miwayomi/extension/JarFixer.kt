@@ -28,7 +28,7 @@ import java.util.jar.JarOutputStream
 object JarFixer {
 
     private const val OLD_FIX_MARKER = "META-INF/miwayomi-jarfixed"
-    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed-v2"
+    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed-v3"
 
     /** True if [jar] was already processed by [fixStackmapFrames]. */
     fun isFixed(jar: File): Boolean = try {
@@ -59,7 +59,7 @@ object JarFixer {
                         } catch (_: Throwable) {
                             others.add(entry.name to data)
                         }
-                    } else if (entry.name != OLD_FIX_MARKER && entry.name != FIX_MARKER) {
+                    } else if (!entry.name.startsWith(OLD_FIX_MARKER)) {
                         others.add(entry.name to data)
                     }
                 }
@@ -86,6 +86,7 @@ object JarFixer {
                 // inference) proved too aggressive: they rewrite valid bytecode in
                 // some extensions and break them with VerifyError.
                 fixWrongInitOwner(cn, needInit, classes)
+                fixPhantomObjectConsumer(cn, needInit, classes)
             }
 
             var changed = true
@@ -210,18 +211,73 @@ object JarFixer {
                             val newInsn = pending.pop()
                             val t = newInsn.desc
                             if (n.owner != t) {
-                                // The receiver of an `invokespecial <init>` that follows a
-                                // `new T; dup` is an object of type T, so T must own the
-                                // <init> (the JVM verifier enforces this). dex2jar sometimes
-                                // rewrites the owner to an unrelated class (e.g. ArrayList ->
-                                // Filter.Select, Pair -> Filter subclass); the constructed
-                                // type is always the correct owner.
-                                n.owner = t
-                                needInit.add(t to n.desc)
+                                if (t == "java/lang/Object") {
+                                    // dex2jar lost the `new` type and emitted `new Object`,
+                                    // while `<init>` still carries the real constructed class.
+                                    newInsn.desc = n.owner
+                                    needInit.add(n.owner to n.desc)
+                                } else {
+                                    // The receiver of an `invokespecial <init>` that follows a
+                                    // `new T; dup` is an object of type T, so T must own the
+                                    // <init> (the JVM verifier enforces this).
+                                    n.owner = t
+                                    needInit.add(t to n.desc)
+                                }
                             }
                         }
                     }
                     else -> {}
+                }
+                i++
+            }
+        }
+    }
+
+    /**
+     * Repairs `new java/lang/Object; dup; invokespecial java/lang/Object.<init>()V`
+     * when immediately consumed as a concrete in-jar class (e.g., argument to a
+     * constructor/method call or stored into a typed field).
+     */
+    private fun fixPhantomObjectConsumer(
+        cn: ClassNode,
+        needInit: MutableSet<Pair<String, String>>,
+        classes: Map<String, ClassNode>,
+    ) {
+        cn.methods.forEach { m ->
+            val insns = m.instructions ?: return@forEach
+            var i = 0
+            while (i < insns.size()) {
+                val n = insns[i]
+                if (n is TypeInsnNode && n.opcode == Opcodes.NEW && n.desc == "java/lang/Object") {
+                    var k = i + 1
+                    while (k < insns.size() && (insns[k] is LabelNode || insns[k] is LineNumberNode)) k++
+                    val dup = if (k < insns.size()) insns[k] else null
+                    var k2 = k + 1
+                    while (k2 < insns.size() && (insns[k2] is LabelNode || insns[k2] is LineNumberNode)) k2++
+                    val init = if (k2 < insns.size()) insns[k2] else null
+                    if (dup is InsnNode && dup.opcode == Opcodes.DUP &&
+                        init is MethodInsnNode && init.opcode == Opcodes.INVOKESPECIAL &&
+                        init.owner == "java/lang/Object" && init.name == "<init>" && init.desc == "()V"
+                    ) {
+                        var k3 = k2 + 1
+                        while (k3 < insns.size() && (insns[k3] is LabelNode || insns[k3] is LineNumberNode)) k3++
+                        val use = if (k3 < insns.size()) insns[k3] else null
+                        val target = when (use) {
+                            is FieldInsnNode -> if (use.opcode == Opcodes.PUTFIELD || use.opcode == Opcodes.PUTSTATIC) objTypeOf(use.desc) else null
+                            is MethodInsnNode -> Type.getArgumentTypes(use.desc).lastOrNull()?.let { objTypeOf(it.descriptor) }
+                            else -> null
+                        }
+                        if (target != null && target != "java/lang/Object") {
+                            val targetCn = classes["$target.class"]
+                            if (targetCn != null && (targetCn.access and Opcodes.ACC_INTERFACE) == 0) {
+                                n.desc = target
+                                init.owner = target
+                                needInit.add(target to init.desc)
+                                i = k3
+                                continue
+                            }
+                        }
+                    }
                 }
                 i++
             }
