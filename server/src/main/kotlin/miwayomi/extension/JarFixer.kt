@@ -32,7 +32,7 @@ import java.util.jar.JarOutputStream
 object JarFixer {
 
     private const val OLD_FIX_MARKER = "META-INF/miwayomi-jarfixed"
-    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed-v4"
+    private const val FIX_MARKER = "META-INF/miwayomi-jarfixed-v5"
 
     /** True if [jar] was already processed by [fixStackmapFrames]. */
     fun isFixed(jar: File): Boolean = try {
@@ -550,7 +550,17 @@ object JarFixer {
                     needInit.add(cn.name to initInsn.desc)
                     continue
                 }
-                if (o == t) continue
+                if (o == t) {
+                    if (!classes.containsKey("$t.class") && isAbstractExternalClass(t, appLoader)) {
+                        val target = inferConcreteSubclassConsumer(insns, initInsn, t, classes, appLoader)
+                        if (target != null) {
+                            newInsn.desc = target
+                            initInsn.owner = target
+                            needInit.add(target to initInsn.desc)
+                        }
+                    }
+                    continue
+                }
                 if (t == "java/lang/Object" || t == "java/lang/Enum") {
                     newInsn.desc = o
                     needInit.add(o to initInsn.desc)
@@ -568,6 +578,94 @@ object JarFixer {
                 }
             }
         }
+    }
+
+    private fun isAbstractExternalClass(internalName: String, appLoader: ClassLoader): Boolean =
+        runCatching {
+            val clazz = Class.forName(internalName.replace('/', '.'), false, appLoader)
+            java.lang.reflect.Modifier.isAbstract(clazz.modifiers) && !clazz.isInterface
+        }.getOrDefault(false)
+
+    private fun isConcreteSubclassOf(
+        candidate: String?,
+        abstractSuper: String,
+        classes: Map<String, ClassNode>,
+        appLoader: ClassLoader,
+    ): Boolean {
+        if (candidate == null) return false
+        val targetCn = classes["$candidate.class"] ?: return false
+        if ((targetCn.access and (Opcodes.ACC_INTERFACE or Opcodes.ACC_ABSTRACT)) != 0) return false
+        var cur: String? = candidate
+        var depth = 0
+        while (cur != null && depth < 32) {
+            if (cur == abstractSuper) return true
+            val node = classes["$cur.class"]
+            if (node != null) {
+                cur = node.superName
+            } else {
+                return runCatching {
+                    val sup = Class.forName(abstractSuper.replace('/', '.'), false, appLoader)
+                    val sub = Class.forName(cur!!.replace('/', '.'), false, appLoader)
+                    sup.isAssignableFrom(sub)
+                }.getOrDefault(false)
+            }
+            depth++
+        }
+        return false
+    }
+
+    private fun inferConcreteSubclassConsumer(
+        insns: InsnList,
+        initInsn: MethodInsnNode,
+        abstractType: String,
+        classes: Map<String, ClassNode>,
+        appLoader: ClassLoader,
+    ): String? {
+        val initIdx = insns.indexOf(initInsn)
+        if (initIdx < 0) return null
+        var k = initIdx + 1
+        while (k < insns.size() && (insns[k] is LabelNode || insns[k] is LineNumberNode)) k++
+        if (k >= insns.size()) return null
+        val use = insns[k]
+        val direct: String? = when (use) {
+            is FieldInsnNode -> if (use.opcode == Opcodes.PUTFIELD || use.opcode == Opcodes.PUTSTATIC) objTypeOf(use.desc) else null
+            is TypeInsnNode -> if (use.opcode == Opcodes.CHECKCAST) use.desc else null
+            is MethodInsnNode -> Type.getArgumentTypes(use.desc).lastOrNull()?.let { objTypeOf(it.descriptor) }
+            else -> null
+        }
+        if (isConcreteSubclassOf(direct, abstractType, classes, appLoader)) return direct
+
+        if (use is VarInsnNode && use.opcode == Opcodes.ASTORE) {
+            val slot = use.`var`
+            var j = k + 1
+            while (j < insns.size()) {
+                val n = insns[j]
+                if (n is VarInsnNode && n.opcode == Opcodes.ASTORE && n.`var` == slot) break
+                if (n is VarInsnNode && n.opcode == Opcodes.ALOAD && n.`var` == slot) {
+                    var m = j + 1
+                    while (m < insns.size() && (insns[m] is LabelNode || insns[m] is LineNumberNode)) m++
+                    if (m < insns.size()) {
+                        val u = insns[m]
+                        val cand: String? = when (u) {
+                            is FieldInsnNode -> when (u.opcode) {
+                                Opcodes.GETFIELD -> u.owner
+                                Opcodes.PUTFIELD, Opcodes.PUTSTATIC -> objTypeOf(u.desc)
+                                else -> null
+                            }
+                            is TypeInsnNode -> if (u.opcode == Opcodes.CHECKCAST) u.desc else null
+                            is MethodInsnNode -> {
+                                if (u.opcode != Opcodes.INVOKESTATIC && Type.getArgumentTypes(u.desc).isEmpty()) u.owner
+                                else Type.getArgumentTypes(u.desc).lastOrNull()?.let { objTypeOf(it.descriptor) }
+                            }
+                            else -> null
+                        }
+                        if (isConcreteSubclassOf(cand, abstractType, classes, appLoader)) return cand
+                    }
+                }
+                j++
+            }
+        }
+        return null
     }
 
     /**
