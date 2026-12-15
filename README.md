@@ -153,9 +153,11 @@ JRE_ZIP=temurin-21-jdk_windows-x64_bin.zip ./packaging/build-installer.sh <versi
 
 ### Build from source
 
+See [BUILDING.md](BUILDING.md) for full instructions on building Docker images, the cross-platform fat JAR, and Windows installers.
+
 ```bash
-git clone https://github.com/miwayomi/miwayomi.git
-cd miwayomi
+git clone https://github.com/FatVenom/miwayomi-fork.git
+cd miwayomi-fork
 ./gradlew :server:shadowJar     # builds the fat JAR (server/build/libs/miwayomi-all.jar)
 ```
 

@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           V="${GITHUB_REF_NAME#v}"
-          [ -z "$V" ] && V="0.1.4"
+          [ -z "$V" ] && V="1.1"
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
       - name: Package installer with jpackage
@@ -49,8 +49,44 @@ jobs:
             --win-shortcut `
             --dest dist
 
-      - name: Upload installer to release
+      - name: Upload standalone installer and fat JAR to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/miwayomi-*.exe
+          files: |
+            dist/miwayomi-*.exe
+            server/build/libs/miwayomi-all.jar
+
+  installer-nojre:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+
+      - name: Derive version from tag
+        id: ver
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          [ -z "$V" ] && V="1.1"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Build fat JAR and lightweight Windows installer (-nojre)
+        run: |
+          ./gradlew :server:shadowJar --no-daemon
+          ./packaging/build-installer.sh "${{ steps.ver.outputs.version }}"
+          mv packaging/dist/miwayomi-setup.exe "packaging/dist/miwayomi-setup-${{ steps.ver.outputs.version }}-nojre.exe"
+
+      - name: Upload -nojre installer to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: packaging/dist/miwayomi-setup-*-nojre.exe

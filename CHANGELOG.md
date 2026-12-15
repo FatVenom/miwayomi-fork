@@ -2,7 +2,7 @@
 
 All notable changes to miwayomi.
 
-## [Unreleased]
+## [v1.1] - 2026-12-15
 
 ### Added
 - **Authentication front screen & session guard**: added first-run setup and sign-in page (`login.html`), `AuthManager` (PBKDF2-HMAC-SHA256 password hashing, signed `HttpOnly` session cookies persisted in SQLite, Basic Auth support, per-IP login rate limiting), `/api/v1/auth/*` endpoints, Settings account controls (sign out / password change), and `--no-auth` / `--auth-user` / `--auth-pass` (`MIWAYOMI_NO_AUTH`, `MIWAYOMI_USER`, `MIWAYOMI_PASS`).
