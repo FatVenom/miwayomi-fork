@@ -32,6 +32,7 @@ OVERRIDDEN = [
     "android/util/Base64",
     "android/util/DisplayMetrics",
     "android/util/Log",
+    "android/util/LruCache",
     "android/view/View",
     "android/view/ViewGroup",
     "android/webkit/WebChromeClient",
