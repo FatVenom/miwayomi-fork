@@ -29,11 +29,11 @@ A lightweight server (Ktor, **JVM 21**) that loads **catalog extensions in the T
 - [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
-  - [1. Desktop app (recommended)](#1-desktop-app-recommended)
-  - [2. Plain JAR (any OS)](#2-plain-jar-any-os)
-  - [3. Headless server (production / VPS)](#3-headless-server-production--vps)
-  - [4. Docker (recommended for servers / VPS)](#4-docker-recommended-for-servers--vps)
-  - [Windows installer](#windows-installer)
+  - [1. Docker (recommended)](#1-docker-recommended)
+  - [2. Desktop app (untested)](#2-desktop-app-untested)
+  - [3. Plain JAR (any OS, untested)](#3-plain-jar-any-os-untested)
+  - [4. Headless server (VPS, untested)](#4-headless-server-vps-untested)
+  - [Windows installer (untested)](#windows-installer-untested)
   - [Build from source](#build-from-source)
 - [Usage](#usage)
   - [CLI options](#cli-options)
@@ -65,7 +65,7 @@ A lightweight server (Ktor, **JVM 21**) that loads **catalog extensions in the T
 - **SQLite persistence & runtime efficiency**: shared SQLite store (`SqliteStore.shared`), shared GraalJS engine (`GraalJsEngineHolder`), cached streaming `OkHttpClient` instances, and chunked/bounded 250 MB image cache.
 - **Source settings via API**: exposes the preferences each extension declares (language, quality, domain, ...).
 - **Browse, Categories, Library & History**: dedicated **Browse** screen in a clean list layout grouped alphabetically by language with multi-select language filtering, per-source enable/disable switches, and extracted extension icons; **Favorites** as quick access separated from **Library + custom categories** (managed via Settings popup); and a unified **History** view for watched anime and read manga.
-- **Anime player with history**: invert episode order (newest/oldest), auto-play the next episode, auto-select the best video source, and a **"Continue watching"** home row that resumes exactly where you left off (progress stored in SQLite).
+- **Video player with history**: invert episode order (newest/oldest), auto-play the next episode, auto-select the best video source, and a **"Continue watching"** home row that resumes exactly where you left off (progress stored in SQLite).
 - **AniList sync (optional)**: connect your own AniList account from Settings to push your watched-episode progress automatically.
 - **Extension manager (Settings-style popup)** in the WebUI: Installed / Repositories tabs with APK & repo icons, in-place extension update detection (`Update`), support for both Mihon and Aniyomi/Animiru `.pb` & JSON indexes, extension info modal, inline source configuration (`⚙`), source visibility checkboxes, and quick uninstall (`🗑`) with confirmation.
 - **Multilingual WebUI**: one JSON file per language in `lang/` (add a file to add a language).
@@ -77,36 +77,9 @@ A lightweight server (Ktor, **JVM 21**) that loads **catalog extensions in the T
 
 ## Installation
 
-### 1. Desktop app (recommended)
+> **Note:** Docker is the primary, tested way to run this fork. Standalone desktop, plain JAR, and Windows installer builds are inherited from upstream / CI and are **untested**.
 
-`./miwayomi` and `miwayomi.bat` start everything with a single command: they pick a **free port**, start the server with all defaults, open a **dedicated app window** (Chrome/Edge/Chromium `--app` — no tabs or URL bar) and stop when you close the window.
-
-```bash
-./miwayomi      # macOS / Linux (run or double-click)
-miwayomi.bat    # Windows (double-click)
-```
-
-### 2. Plain JAR (any OS)
-
-Download the cross-platform JAR from the [Releases](https://github.com/FatVenom/miwayomi-fork/releases) page (you only need **JDK 21**) and run it — the port is optional (it picks a free one) and it opens your default browser with the real URL:
-
-```bash
-java -jar miwayomi-all.jar
-```
-
-Force a specific port with `--port 4567`; use `--no-open` for headless/server use.
-
-### 3. Headless server (production / VPS)
-
-```bash
-cd miwayomi
-./gradlew :server:installDist && ./gradlew --stop
-./start.sh       # headless, logs in /tmp
-```
-
-The JVM runs with a small heap + `SerialGC` (`-Xmx512m -Xms64m -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC`, ~160–170 MB RSS at rest). Tune RAM with `MIWAYOMI_MEM="-Xmx768m" ./start.sh`. Dev mode (no install): `./gradlew :server:run --args="--data ./data --port 4567"`.
-
-### 4. Docker (recommended for servers / VPS)
+### 1. Docker (recommended)
 
 Run the server and FlareSolverr together with Docker — no JDK and no browser needed on the host:
 
@@ -128,7 +101,36 @@ docker run -d --name miwayomi -p 4567:4567 -v miwayomi-data:/data \
   ghcr.io/fatvenom/miwayomi:latest
 ```
 
-### Windows installer
+### 2. Desktop app (untested)
+
+`./miwayomi` and `miwayomi.bat` start everything with a single command: they pick a **free port**, start the server with all defaults, open a **dedicated app window** (Chrome/Edge/Chromium `--app` — no tabs or URL bar) and stop when you close the window.
+
+```bash
+./miwayomi      # macOS / Linux (run or double-click)
+miwayomi.bat    # Windows (double-click)
+```
+
+### 3. Plain JAR (any OS, untested)
+
+Download the cross-platform JAR from the [Releases](https://github.com/FatVenom/miwayomi-fork/releases) page (you only need **JDK 21**) and run it — the port is optional (it picks a free one) and it opens your default browser with the real URL:
+
+```bash
+java -jar miwayomi-all.jar
+```
+
+Force a specific port with `--port 4567`; use `--no-open` for headless/server use.
+
+### 4. Headless server (VPS, untested)
+
+```bash
+cd miwayomi
+./gradlew :server:installDist && ./gradlew --stop
+./start.sh       # headless, logs in /tmp
+```
+
+The JVM runs with a small heap + `SerialGC` (`-Xmx512m -Xms64m -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC`, ~160–170 MB RSS at rest). Tune RAM with `MIWAYOMI_MEM="-Xmx768m" ./start.sh`. Dev mode (no install): `./gradlew :server:run --args="--data ./data --port 4567"`.
+
+### Windows installer (untested)
 
 Get a native Windows `miwayomi-setup-<version>.exe` in two ways:
 

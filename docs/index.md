@@ -531,7 +531,10 @@ with:
 - **JDK 21** (Temurin recommended). Gradle downloads itself via the wrapper.
 - **FlareSolverr** (optional) to solve Cloudflare challenges automatically.
 
-### Docker (recommended for servers / VPS)
+### Docker (recommended)
+
+> Docker is the primary, tested deployment target for this fork. Desktop, plain
+> JAR, and Windows installer builds are untested.
 
 ```bash
 docker compose up -d      # builds miwayomi + FlareSolverr (from source, in a venv)
@@ -553,7 +556,7 @@ release — multi-arch (`linux/amd64`, `linux/arm64`), no local build needed:
 version tags like `1.3`). Run the app image alone with
 `docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/fatvenom/miwayomi:latest`.
 
-### Quick start (desktop / JAR)
+### Quick start (desktop / JAR — untested)
 
 `java -jar miwayomi-all.jar` (from the
 [Releases](https://github.com/FatVenom/miwayomi-fork/releases) page) just works: it
@@ -576,7 +579,7 @@ downloads the new JAR and the WebUI shows a banner ("New version available —
 close and relaunch to apply"). The next launch applies it (previous JAR kept as
 `miwayomi-all.jar.bak`). Status: `GET /api/v1/update`.
 
-### Windows installer
+### Windows installer (untested)
 
 `packaging/build-installer.sh` (needs NSIS: `sudo apt install nsis` /
 `brew install nsis` / `yay -S nsis`) produces
@@ -585,7 +588,7 @@ close and relaunch to apply"). The next launch applies it (previous JAR kept as
 A GitHub Actions workflow also builds it automatically on each release
 (`.github/workflows/build-installer.yml`).
 
-### Lightweight build (recommended for a VPS)
+### Lightweight build (alternative for a VPS — untested)
 
 ```bash
 cd /home/asking/Escritorio/miwayomi

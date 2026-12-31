@@ -166,21 +166,21 @@
 
     <div class="downloads" id="downloads">
       <h2>Get miwayomi</h2>
-      <p>Pick your platform — both files come from the latest release and the app <b>auto-updates</b> itself.</p>
+      <p><b>Docker</b> is the recommended, tested way to run this fork. Standalone Windows installer and plain JAR downloads below are untested.</p>
       <div class="grid2">
         <div class="card2">
-          <h4>🖥️ Windows</h4>
+          <h4>🖥️ Windows (untested)</h4>
           <p>Native installer — Start Menu &amp; desktop shortcut.</p>
           <a class="btn-dl" href="https://github.com/FatVenom/miwayomi-fork/releases/latest">⬇ Download installer (.exe)</a>
         </div>
         <div class="card2">
-          <h4>🐧 🍎 Any OS (JAR)</h4>
+          <h4>🐧 🍎 Any OS JAR (untested)</h4>
           <p>Cross-platform JAR — needs <b>JDK 21</b>.</p>
           <a class="btn-dl" href="https://github.com/FatVenom/miwayomi-fork/releases/latest/download/miwayomi-all.jar">⬇ Download JAR</a>
           <p class="hint">Run: <code>java -jar miwayomi-all.jar</code></p>
         </div>
       </div>
-      <p class="hint">All releases: <a href="https://github.com/FatVenom/miwayomi-fork/releases">github.com/FatVenom/miwayomi-fork/releases</a> · the Windows installer can also bundle a JRE for a fully standalone install.</p>
+      <p class="hint">All releases: <a href="https://github.com/FatVenom/miwayomi-fork/releases">github.com/FatVenom/miwayomi-fork/releases</a> · see the <a href="#run">Docker guide</a> below for the recommended setup.</p>
     </div>
 
     <h2 id="story">The story behind the name</h2>
@@ -416,34 +416,33 @@ cp lang/en.json lang/fr.json
       <li>JDK 21 (Temurin recommended). Gradle downloads itself via the wrapper.</li>
       <li>FlareSolverr (optional) to solve Cloudflare challenges automatically.</li>
     </ul>
-    <h3>Quick start (desktop / JAR)</h3>
+    <h3>Docker (recommended)</h3>
+    <pre>docker compose up -d      <span class="c"># builds miwayomi + FlareSolverr (from source, in a venv)</span></pre>
+    <p>WebUI/API on <code>http://localhost:4567</code>, FlareSolverr on <code>http://localhost:8191</code>; persistent data (SQLite, extensions, cookies) lives in the named volume <code>miwayomi-data</code>. The <code>Dockerfile</code> builds the fat JAR with a JDK stage and runs it with a slim <b>JRE</b> (no JDK, no browser). FlareSolverr is built from source inside a Python <b>virtualenv</b> (<code>docker/flaresolverr.Dockerfile</code>) and bundles its own headless Chromium engine — required by FlareSolverr, not part of miwayomi. Tune JVM memory with the <code>JAVA_OPTS</code> env var; change the solver URL with <code>FLARESOLVERR_URL</code> (empty disables it).</p>
+    <p>Prebuilt images are published to <b>GHCR</b> on every push to <code>main</code> and on every release — multi-arch (<code>linux/amd64</code>, <code>linux/arm64</code>), no local build needed: <code>ghcr.io/fatvenom/miwayomi</code> and <code>ghcr.io/miwayomi/flaresolverr</code> (<code>latest</code>, plus version tags like <code>1.3</code>). Run the app image alone: <code>docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/fatvenom/miwayomi:latest</code>.</p>
+    <h3>Quick start (desktop / JAR — untested)</h3>
     <p><code>java -jar miwayomi-all.jar</code> (from the
-    <a href="https://github.com/FatVenom/miwayomi-fork/releases">Releases</a> page) just works:
-    it picks a <b>free port</b>, starts and opens your default browser. The launcher
+    <a href="https://github.com/FatVenom/miwayomi-fork/releases">Releases</a> page) picks a <b>free port</b>, starts and opens your default browser. The launcher
     <code>./miwayomi</code> / <code>miwayomi.bat</code> opens a <b>dedicated app window</b>
-    (Chrome/Edge <code>--app</code>) and stops the server when you close it.</p>
+    (Chrome/Edge <code>--app</code>) and stops the server when you close it. Note: standalone desktop/JAR builds have not been tested directly in this fork.</p>
     <pre>java -jar miwayomi-all.jar      <span class="c"># any OS — auto port + opens the browser</span>
 ./miwayomi                      <span class="c"># desktop launcher (app window)</span></pre>
     <p>Force a port with <code>--port 4567</code>; <code>--no-open</code> disables opening a browser.</p>
     <h3>Auto-update</h3>
     <p>On startup the server checks GitHub for a newer release: if one exists it downloads the new JAR
     and the WebUI shows a banner ("New version available — close and relaunch to apply"). The next launch
-    applies it. Status: <code>GET /api/v1/update</code>.</p>
-    <h3>Windows installer</h3>
+    applies it (disabled in Docker with <code>MIWAYOMI_NO_UPDATE=true</code>). Status: <code>GET /api/v1/update</code>.</p>
+    <h3>Windows installer (untested)</h3>
     <p><code>packaging/build-installer.sh</code> (needs NSIS: <code>sudo apt install nsis</code> /
     <code>brew install nsis</code> / <code>yay -S nsis</code>) produces
     <code>packaging/dist/miwayomi-setup-&lt;version&gt;.exe</code>. Pass
     <code>JRE_ZIP=temurin-21-windows-x64.zip</code> to bundle a JRE for a standalone installer.
     A GitHub Actions workflow also builds it automatically on each release.</p>
-    <h3>Lightweight build (recommended for a VPS)</h3>
+    <h3>Lightweight build (alternative for a VPS — untested)</h3>
     <pre>./gradlew :server:installDist
 ./gradlew --stop                <span class="c"># frees the Gradle daemons (RAM)</span>
 ./start.sh                      <span class="c"># uses the distribution if present (headless)</span></pre>
     <p>The JVM runs with <code>-Xmx512m -Xms64m -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC</code>. Override RAM with <code>MIWAYOMI_MEM="-Xmx768m" ./start.sh</code>.</p>
-    <h3>Docker (recommended for servers / VPS)</h3>
-    <pre>docker compose up -d      <span class="c"># builds miwayomi + FlareSolverr (from source, in a venv)</span></pre>
-    <p>WebUI/API on <code>http://localhost:4567</code>, FlareSolverr on <code>http://localhost:8191</code>; persistent data (SQLite, extensions, cookies) lives in the named volume <code>miwayomi-data</code>. The <code>Dockerfile</code> builds the fat JAR with a JDK stage and runs it with a slim <b>JRE</b> (no JDK, no browser). FlareSolverr is built from source inside a Python <b>virtualenv</b> (<code>docker/flaresolverr.Dockerfile</code>) and bundles its own headless Chromium engine — required by FlareSolverr, not part of miwayomi. Tune JVM memory with the <code>JAVA_OPTS</code> env var; change the solver URL with <code>FLARESOLVERR_URL</code> (empty disables it).</p>
-    <p>Prebuilt images are published to <b>GHCR</b> on every push to <code>main</code> and on every release — multi-arch (<code>linux/amd64</code>, <code>linux/arm64</code>), no local build needed: <code>ghcr.io/fatvenom/miwayomi</code> and <code>ghcr.io/miwayomi/flaresolverr</code> (<code>latest</code>, plus version tags like <code>1.3</code>). Run the app image alone: <code>docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/fatvenom/miwayomi:latest</code>.</p>
     <h3>Dev mode</h3>
     <pre>./gradlew :server:run --args="--data ./data --port 4567 --flaresolverr http://127.0.0.1:8191"</pre>
     <h3>CLI options</h3>

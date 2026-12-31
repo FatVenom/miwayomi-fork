@@ -96,38 +96,42 @@
     <img src="assets/shot-3.png" alt="miwayomi interface">
   </div>
 
-  <h2>Download</h2>
+  <h2>Run it</h2>
+  <div class="card">
+    <h3>🐳 Docker (recommended)</h3>
+    <p>Primary, tested deployment — runs miwayomi with no JDK or browser needed on the host:</p>
+    <p style="font-family:ui-monospace,Consolas,monospace;font-size:13px;background:#14141a;color:#e8e8f0;border-radius:10px;padding:12px 14px;margin:10px 0">
+      docker compose up -d
+    </p>
+    <p>Or run the GHCR image standalone: <code>docker run -d -p 4567:4567 -v miwayomi-data:/data ghcr.io/fatvenom/miwayomi:latest</code>.</p>
+  </div>
+
+  <h2>Download (desktop / JAR — untested)</h2>
   <div class="grid">
     <div class="card">
-      <h3>🖥️ Windows installer</h3>
+      <h3>🖥️ Windows installer (untested)</h3>
       <p>Native setup — Start Menu &amp; desktop shortcut. Optionally bundles a JRE for a fully standalone install.</p>
       <p style="margin-top:12px"><a class="btn" href="https://github.com/FatVenom/miwayomi-fork/releases/latest" target="_blank" rel="noopener">⬇ Download installer (.exe)</a></p>
     </div>
     <div class="card">
-      <h3>🐧 🍎 Runnable JAR — any OS</h3>
+      <h3>🐧 🍎 Runnable JAR — any OS (untested)</h3>
       <p>One cross-platform file; you only need <b>JDK 21</b>.</p>
       <p style="margin-top:12px"><a class="btn" href="https://github.com/FatVenom/miwayomi-fork/releases/latest/download/miwayomi-all.jar" target="_blank" rel="noopener">⬇ Download JAR</a></p>
       <p style="margin-top:10px;color:var(--muted);font-size:13px">The JAR ships no extensions or content — you install sources from the web UI.</p>
     </div>
   </div>
-  <p style="color:var(--muted);font-size:13px;margin-top:10px">All releases on <a href="https://github.com/FatVenom/miwayomi-fork/releases" target="_blank" rel="noopener">GitHub</a>. The app <b>auto-updates</b> — it downloads new releases and applies them on restart.</p>
+  <p style="color:var(--muted);font-size:13px;margin-top:10px">All releases on <a href="https://github.com/FatVenom/miwayomi-fork/releases" target="_blank" rel="noopener">GitHub</a>. Standalone desktop and JAR builds are untested in this fork (Docker is the primary target).</p>
 
-  <h2>Run it</h2>
-  <div class="card">
-    <h3>Any OS — one command</h3>
+  <div class="card" style="margin-top:14px">
+    <h3>Any OS — JAR &amp; desktop launcher (untested)</h3>
     <p style="font-family:ui-monospace,Consolas,monospace;font-size:13px;background:#14141a;color:#e8e8f0;border-radius:10px;padding:12px 14px;margin:10px 0">
-      java -jar miwayomi-all.jar
-    </p>
-    <p>It picks a <b>free port</b>, starts, and opens your default browser.</p>
-    <h3>Desktop app window (recommended)</h3>
-    <p style="font-family:ui-monospace,Consolas,monospace;font-size:13px;background:#14141a;color:#e8e8f0;border-radius:10px;padding:12px 14px;margin:10px 0">
+      java -jar miwayomi-all.jar<br>
       ./miwayomi        <span style="color:#6b7280"># macOS / Linux</span><br>
       miwayomi.bat      <span style="color:#6b7280"># Windows</span>
     </p>
-    <p>Opens a dedicated Chrome/Edge <code>--app</code> window and stops the server when you close it.</p>
     <p>Force a specific port with <code>--port 4567</code>; use <code>--no-open</code> for headless/server use. Open <b>http://localhost:4567</b> once running.</p>
-    <p>FlareSolverr is <b>enabled by default</b> at <code>http://127.0.0.1:8191</code>; if it is not running, sources behind a Cloudflare challenge fail with a clear error telling you to configure FlareSolverr.</p>
-    <p>Full build, run, and extension guides are in the <a href="documentation.html">documentation</a>.</p>
+    <p>FlareSolverr can solve Cloudflare challenges via <code>FLARESOLVERR_URL</code> (<code>http://127.0.0.1:8191</code> by default).</p>
+    <p>Full Docker, build, and extension guides are in the <a href="documentation.html">documentation</a>.</p>
   </div>
 
   <div class="note">
