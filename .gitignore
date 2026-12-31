@@ -6,7 +6,7 @@ out/
 .vscode/
 .kotlin/
 local.properties
-data/
+/data/
 *.apk
 !extensions/*.apk
 flaresolverr/
