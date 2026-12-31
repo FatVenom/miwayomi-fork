@@ -220,9 +220,9 @@
     </table>
     <h3>Build toolchain</h3>
     <ul>
-      <li><b>Kotlin 2.2.0</b> · JVM 21 · Gradle 8.10.2 (wrapper).</li>
-      <li><b>Ktor 3.2.3</b> (Netty) — HTTP server.</li>
-      <li><b>OkHttp 5.4.0</b> (with <code>okhttp-zstd</code>) — HTTP client.</li>
+      <li><b>Kotlin 2.5.0</b> · JVM 21 · Gradle 8.14.9 (wrapper).</li>
+      <li><b>Ktor 3.6.3</b> (Netty) — HTTP server.</li>
+      <li><b>OkHttp 5.5.1</b> (with <code>okhttp-zstd</code>) — HTTP client.</li>
       <li><b>SQLite</b> (sqlite-jdbc) — local persistence.</li>
       <li><b>ASM + dex2jar + apk-parser</b> — the extension pipeline.</li>
       <li><b>GraalJS</b> — QuickJs/Duktape stand-ins.</li>
@@ -443,7 +443,7 @@ cp lang/en.json lang/fr.json
     <h3>Docker (recommended for servers / VPS)</h3>
     <pre>docker compose up -d      <span class="c"># builds miwayomi + FlareSolverr (from source, in a venv)</span></pre>
     <p>WebUI/API on <code>http://localhost:4567</code>, FlareSolverr on <code>http://localhost:8191</code>; persistent data (SQLite, extensions, cookies) lives in the named volume <code>miwayomi-data</code>. The <code>Dockerfile</code> builds the fat JAR with a JDK stage and runs it with a slim <b>JRE</b> (no JDK, no browser). FlareSolverr is built from source inside a Python <b>virtualenv</b> (<code>docker/flaresolverr.Dockerfile</code>) and bundles its own headless Chromium engine — required by FlareSolverr, not part of miwayomi. Tune JVM memory with the <code>JAVA_OPTS</code> env var; change the solver URL with <code>FLARESOLVERR_URL</code> (empty disables it).</p>
-    <p>Prebuilt images are published to <b>GHCR</b> on every push to <code>main</code> and on every release — multi-arch (<code>linux/amd64</code>, <code>linux/arm64</code>), no local build needed: <code>ghcr.io/fatvenom/miwayomi</code> and <code>ghcr.io/miwayomi/flaresolverr</code> (<code>latest</code>, plus version tags like <code>1.2</code>). Run the app image alone: <code>docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/fatvenom/miwayomi:latest</code>.</p>
+    <p>Prebuilt images are published to <b>GHCR</b> on every push to <code>main</code> and on every release — multi-arch (<code>linux/amd64</code>, <code>linux/arm64</code>), no local build needed: <code>ghcr.io/fatvenom/miwayomi</code> and <code>ghcr.io/miwayomi/flaresolverr</code> (<code>latest</code>, plus version tags like <code>1.3</code>). Run the app image alone: <code>docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/fatvenom/miwayomi:latest</code>.</p>
     <h3>Dev mode</h3>
     <pre>./gradlew :server:run --args="--data ./data --port 4567 --flaresolverr http://127.0.0.1:8191"</pre>
     <h3>CLI options</h3>

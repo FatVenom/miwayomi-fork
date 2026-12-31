@@ -295,7 +295,7 @@ core-common/src/main/kotlin/eu/kanade/tachiyomi/network/
 > **Default client:** the shared `NetworkHelper` client registers the Cloudflare,
 > user-agent, JSON-fix, and uncaught-error interceptors only. Gzip and brotli are
 > intentionally **not** registered — newer sources check for a plain default
-> client — and OkHttp 5.4.0 (with `okhttp-zstd`) exposes
+> client — and OkHttp 5.5.1 (with `okhttp-zstd`) exposes
 > `okhttp3.CompressionInterceptor` for sources that opt in.
 
 Also in `core-common`: `logcat/` (logging), `tachiyomi/core/common/preference/`
@@ -550,7 +550,7 @@ docker compose up -d      # builds miwayomi + FlareSolverr (from source, in a ve
 Prebuilt images are published to **GHCR** on every push to `main` and on every
 release — multi-arch (`linux/amd64`, `linux/arm64`), no local build needed:
 `ghcr.io/fatvenom/miwayomi` and `ghcr.io/miwayomi/flaresolverr` (`latest`, plus
-version tags like `1.2`). Run the app image alone with
+version tags like `1.3`). Run the app image alone with
 `docker run -d -p 4567:4567 -v miwayomi-data:/data -e FLARESOLVERR_URL=http://127.0.0.1:8191 ghcr.io/fatvenom/miwayomi:latest`.
 
 ### Quick start (desktop / JAR)

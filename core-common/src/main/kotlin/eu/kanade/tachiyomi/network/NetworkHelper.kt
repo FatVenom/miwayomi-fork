@@ -21,7 +21,7 @@ class NetworkHelper(
 
     val cookieJar: CookieJar = run {
 
-        val store = SqliteStore(File(context.getCacheDir(), "miwayomi.db"))
+        val store = SqliteStore.shared(File(context.getCacheDir(), "miwayomi.db"))
         CfResolvedUa.init(store)
         JvmCookieJar(store)
     }

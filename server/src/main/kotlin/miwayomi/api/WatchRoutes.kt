@@ -94,20 +94,23 @@ fun WatchEntry.toDto() = WatchEntryDto(
 )
 
 fun Application.registerWatchApi() {
-    val store = SqliteStore(File(CompatRuntime.cacheDir, "miwayomi.db"))
+    val store = SqliteStore.shared(File(CompatRuntime.cacheDir, "miwayomi.db"))
 
     routing {
         get("/api/v1/watch") {
-            call.respond(store.watchAll().map { it.toDto() })
+            val uid = call.currentUserId()
+            call.respond(store.watchAll(uid).map { it.toDto() })
         }
 
         post("/api/v1/watch") {
+            val uid = call.currentUserId()
             val req = runCatching { call.receive<WatchReqDto>() }.getOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, WatchResultDto(false, "invalid body"))
             if (req.sourceId.isBlank() || req.animeUrl.isBlank() || req.epUrl.isBlank()) {
                 return@post call.respond(HttpStatusCode.BadRequest, WatchResultDto(false, "sourceId, animeUrl and epUrl are required"))
             }
             store.watchUpsert(
+                uid,
                 WatchEntry(
                     sourceId = req.sourceId,
                     animeUrl = req.animeUrl,
@@ -126,27 +129,31 @@ fun Application.registerWatchApi() {
         }
 
         delete("/api/v1/watch") {
+            val uid = call.currentUserId()
             val sourceId = call.request.queryParameters["sourceId"]
             val animeUrl = call.request.queryParameters["animeUrl"]
             val epUrl = call.request.queryParameters["epUrl"]
             if (sourceId.isNullOrBlank() || animeUrl.isNullOrBlank() || epUrl.isNullOrBlank()) {
                 return@delete call.respond(HttpStatusCode.BadRequest, WatchResultDto(false, "sourceId, animeUrl and epUrl are required"))
             }
-            store.watchDelete(sourceId, animeUrl, epUrl)
+            store.watchDelete(uid, sourceId, animeUrl, epUrl)
             call.respond(WatchResultDto(true))
         }
 
         get("/api/v1/history/read") {
-            call.respond(store.readHistoryAll().map { it.toDto() })
+            val uid = call.currentUserId()
+            call.respond(store.readHistoryAll(uid).map { it.toDto() })
         }
 
         post("/api/v1/history/read") {
+            val uid = call.currentUserId()
             val req = runCatching { call.receive<ReadHistoryReqDto>() }.getOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, WatchResultDto(false, "invalid body"))
             if (req.sourceId.isBlank() || req.mangaUrl.isBlank() || req.chapterUrl.isBlank()) {
                 return@post call.respond(HttpStatusCode.BadRequest, WatchResultDto(false, "sourceId, mangaUrl and chapterUrl are required"))
             }
             store.readHistoryUpsert(
+                uid,
                 ReadHistoryEntry(
                     sourceId = req.sourceId,
                     mangaUrl = req.mangaUrl,
@@ -161,13 +168,14 @@ fun Application.registerWatchApi() {
         }
 
         delete("/api/v1/history/read") {
+            val uid = call.currentUserId()
             val sourceId = call.request.queryParameters["sourceId"]
             val mangaUrl = call.request.queryParameters["mangaUrl"]
             val chapterUrl = call.request.queryParameters["chapterUrl"]
             if (sourceId.isNullOrBlank() || mangaUrl.isNullOrBlank() || chapterUrl.isNullOrBlank()) {
                 return@delete call.respond(HttpStatusCode.BadRequest, WatchResultDto(false, "sourceId, mangaUrl and chapterUrl are required"))
             }
-            store.readHistoryDelete(sourceId, mangaUrl, chapterUrl)
+            store.readHistoryDelete(uid, sourceId, mangaUrl, chapterUrl)
             call.respond(WatchResultDto(true))
         }
     }

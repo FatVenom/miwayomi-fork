@@ -3,8 +3,23 @@ package eu.kanade.tachiyomi.network
 import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
+import java.util.concurrent.ConcurrentHashMap
 
-class SqliteStore(dbFile: File) : AutoCloseable {
+class SqliteStore(
+    dbFile: File,
+    private val isSharedInstance: Boolean = false,
+) : AutoCloseable {
+
+    companion object {
+        private val sharedInstances = ConcurrentHashMap<String, SqliteStore>()
+
+        fun shared(dbFile: File): SqliteStore {
+            val key = runCatching { dbFile.canonicalPath }.getOrDefault(dbFile.absolutePath)
+            return sharedInstances.computeIfAbsent(key) {
+                SqliteStore(File(key), isSharedInstance = true)
+            }
+        }
+    }
 
     private val connection: Connection = run {
         dbFile.parentFile?.mkdirs()
@@ -36,7 +51,18 @@ class SqliteStore(dbFile: File) : AutoCloseable {
                 )""",
             )
             st.executeUpdate(
+                """CREATE TABLE IF NOT EXISTS users (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username      TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    role          TEXT NOT NULL DEFAULT 'user',
+                    token_version INTEGER NOT NULL DEFAULT 1,
+                    created_at    INTEGER NOT NULL
+                )""",
+            )
+            st.executeUpdate(
                 """CREATE TABLE IF NOT EXISTS favorites (
+                    user_id         INTEGER NOT NULL DEFAULT 1,
                     source_id       TEXT NOT NULL,
                     url             TEXT NOT NULL,
                     title           TEXT NOT NULL,
@@ -45,11 +71,12 @@ class SqliteStore(dbFile: File) : AutoCloseable {
                     added_at        INTEGER NOT NULL,
                     last_read_url   TEXT,
                     last_read_name  TEXT,
-                    PRIMARY KEY (source_id, url)
+                    PRIMARY KEY (user_id, source_id, url)
                 )""",
             )
             st.executeUpdate(
                 """CREATE TABLE IF NOT EXISTS watch_history (
+                    user_id          INTEGER NOT NULL DEFAULT 1,
                     source_id        TEXT NOT NULL,
                     anime_url        TEXT NOT NULL,
                     ep_url           TEXT NOT NULL,
@@ -61,7 +88,7 @@ class SqliteStore(dbFile: File) : AutoCloseable {
                     updated_at       INTEGER NOT NULL,
                     completed        INTEGER NOT NULL DEFAULT 0,
                     episode_number   INTEGER,
-                    PRIMARY KEY (source_id, anime_url, ep_url)
+                    PRIMARY KEY (user_id, source_id, anime_url, ep_url)
                 )""",
             )
             st.executeUpdate(
@@ -81,6 +108,7 @@ class SqliteStore(dbFile: File) : AutoCloseable {
             st.executeUpdate(
                 """CREATE TABLE IF NOT EXISTS categories (
                     id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id    INTEGER NOT NULL DEFAULT 1,
                     type       TEXT NOT NULL,
                     name       TEXT NOT NULL,
                     sort_order INTEGER NOT NULL DEFAULT 0
@@ -88,14 +116,16 @@ class SqliteStore(dbFile: File) : AutoCloseable {
             )
             st.executeUpdate(
                 """CREATE TABLE IF NOT EXISTS favorite_categories (
+                    user_id     INTEGER NOT NULL DEFAULT 1,
                     source_id   TEXT NOT NULL,
                     url         TEXT NOT NULL,
                     category_id INTEGER NOT NULL,
-                    PRIMARY KEY (source_id, url, category_id)
+                    PRIMARY KEY (user_id, source_id, url, category_id)
                 )""",
             )
             st.executeUpdate(
                 """CREATE TABLE IF NOT EXISTS library (
+                    user_id         INTEGER NOT NULL DEFAULT 1,
                     source_id       TEXT NOT NULL,
                     url             TEXT NOT NULL,
                     title           TEXT NOT NULL,
@@ -104,19 +134,21 @@ class SqliteStore(dbFile: File) : AutoCloseable {
                     added_at        INTEGER NOT NULL,
                     last_read_url   TEXT,
                     last_read_name  TEXT,
-                    PRIMARY KEY (source_id, url)
+                    PRIMARY KEY (user_id, source_id, url)
                 )""",
             )
             st.executeUpdate(
                 """CREATE TABLE IF NOT EXISTS library_categories (
+                    user_id     INTEGER NOT NULL DEFAULT 1,
                     source_id   TEXT NOT NULL,
                     url         TEXT NOT NULL,
                     category_id INTEGER NOT NULL,
-                    PRIMARY KEY (source_id, url, category_id)
+                    PRIMARY KEY (user_id, source_id, url, category_id)
                 )""",
             )
             st.executeUpdate(
                 """CREATE TABLE IF NOT EXISTS read_history (
+                    user_id      INTEGER NOT NULL DEFAULT 1,
                     source_id    TEXT NOT NULL,
                     manga_url    TEXT NOT NULL,
                     chapter_url  TEXT NOT NULL,
@@ -124,10 +156,144 @@ class SqliteStore(dbFile: File) : AutoCloseable {
                     chapter_name TEXT NOT NULL,
                     thumb        TEXT,
                     updated_at   INTEGER NOT NULL,
-                    PRIMARY KEY (source_id, manga_url, chapter_url)
+                    PRIMARY KEY (user_id, source_id, manga_url, chapter_url)
                 )""",
             )
         }
+        migratePerUserTables()
+    }
+
+    private fun hasColumn(table: String, col: String): Boolean =
+        connection.createStatement().use { st ->
+            st.executeQuery("PRAGMA table_info($table)").use { rs ->
+                while (rs.next()) {
+                    if (rs.getString("name").equals(col, ignoreCase = true)) return@use true
+                }
+                false
+            }
+        }
+
+    private fun migrateTableAddUserId(table: String, createSql: String, copyCols: String) {
+        if (hasColumn(table, "user_id")) return
+        val prevAutoCommit = connection.autoCommit
+        connection.autoCommit = false
+        try {
+            connection.createStatement().use { st ->
+                st.executeUpdate("DROP TABLE IF EXISTS ${table}_v1")
+                st.executeUpdate("ALTER TABLE $table RENAME TO ${table}_v1")
+                st.executeUpdate(createSql)
+                st.executeUpdate("INSERT INTO $table (user_id, $copyCols) SELECT 1, $copyCols FROM ${table}_v1")
+                st.executeUpdate("DROP TABLE ${table}_v1")
+            }
+            connection.commit()
+        } catch (e: Throwable) {
+            runCatching { connection.rollback() }
+            throw e
+        } finally {
+            connection.autoCommit = prevAutoCommit
+        }
+    }
+
+    private fun migratePerUserTables() {
+        migrateTableAddUserId(
+            "favorites",
+            """CREATE TABLE favorites (
+                user_id         INTEGER NOT NULL DEFAULT 1,
+                source_id       TEXT NOT NULL,
+                url             TEXT NOT NULL,
+                title           TEXT NOT NULL,
+                thumbnail_url   TEXT,
+                type            TEXT NOT NULL,
+                added_at        INTEGER NOT NULL,
+                last_read_url   TEXT,
+                last_read_name  TEXT,
+                PRIMARY KEY (user_id, source_id, url)
+            )""",
+            "source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name",
+        )
+        migrateTableAddUserId(
+            "watch_history",
+            """CREATE TABLE watch_history (
+                user_id          INTEGER NOT NULL DEFAULT 1,
+                source_id        TEXT NOT NULL,
+                anime_url        TEXT NOT NULL,
+                ep_url           TEXT NOT NULL,
+                anime_title      TEXT NOT NULL,
+                ep_name          TEXT NOT NULL,
+                thumb            TEXT,
+                time_seconds     REAL NOT NULL,
+                duration_seconds REAL NOT NULL,
+                updated_at       INTEGER NOT NULL,
+                completed        INTEGER NOT NULL DEFAULT 0,
+                episode_number   INTEGER,
+                PRIMARY KEY (user_id, source_id, anime_url, ep_url)
+            )""",
+            "source_id, anime_url, ep_url, anime_title, ep_name, thumb, time_seconds, duration_seconds, updated_at, completed, episode_number",
+        )
+        migrateTableAddUserId(
+            "categories",
+            """CREATE TABLE categories (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL DEFAULT 1,
+                type       TEXT NOT NULL,
+                name       TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            )""",
+            "id, type, name, sort_order",
+        )
+        migrateTableAddUserId(
+            "favorite_categories",
+            """CREATE TABLE favorite_categories (
+                user_id     INTEGER NOT NULL DEFAULT 1,
+                source_id   TEXT NOT NULL,
+                url         TEXT NOT NULL,
+                category_id INTEGER NOT NULL,
+                PRIMARY KEY (user_id, source_id, url, category_id)
+            )""",
+            "source_id, url, category_id",
+        )
+        migrateTableAddUserId(
+            "library",
+            """CREATE TABLE library (
+                user_id         INTEGER NOT NULL DEFAULT 1,
+                source_id       TEXT NOT NULL,
+                url             TEXT NOT NULL,
+                title           TEXT NOT NULL,
+                thumbnail_url   TEXT,
+                type            TEXT NOT NULL,
+                added_at        INTEGER NOT NULL,
+                last_read_url   TEXT,
+                last_read_name  TEXT,
+                PRIMARY KEY (user_id, source_id, url)
+            )""",
+            "source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name",
+        )
+        migrateTableAddUserId(
+            "library_categories",
+            """CREATE TABLE library_categories (
+                user_id     INTEGER NOT NULL DEFAULT 1,
+                source_id   TEXT NOT NULL,
+                url         TEXT NOT NULL,
+                category_id INTEGER NOT NULL,
+                PRIMARY KEY (user_id, source_id, url, category_id)
+            )""",
+            "source_id, url, category_id",
+        )
+        migrateTableAddUserId(
+            "read_history",
+            """CREATE TABLE read_history (
+                user_id      INTEGER NOT NULL DEFAULT 1,
+                source_id    TEXT NOT NULL,
+                manga_url    TEXT NOT NULL,
+                chapter_url  TEXT NOT NULL,
+                manga_title  TEXT NOT NULL,
+                chapter_name TEXT NOT NULL,
+                thumb        TEXT,
+                updated_at   INTEGER NOT NULL,
+                PRIMARY KEY (user_id, source_id, manga_url, chapter_url)
+            )""",
+            "source_id, manga_url, chapter_url, manga_title, chapter_name, thumb, updated_at",
+        )
     }
 
     @Synchronized
@@ -225,11 +391,146 @@ class SqliteStore(dbFile: File) : AutoCloseable {
     }
 
     @Synchronized
-    fun favoriteAll(): List<Favorite> =
+    fun userCount(): Int =
+        connection.createStatement().use { st ->
+            st.executeQuery("SELECT COUNT(*) FROM users").use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+        }
+
+    @Synchronized
+    fun userAll(): List<UserRecord> =
         connection.createStatement().use { st ->
             st.executeQuery(
-                "SELECT source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name FROM favorites",
+                "SELECT id, username, password_hash, role, token_version, created_at FROM users ORDER BY id ASC",
             ).use { rs ->
+                val out = mutableListOf<UserRecord>()
+                while (rs.next()) {
+                    out.add(
+                        UserRecord(
+                            id = rs.getLong(1),
+                            username = rs.getString(2),
+                            passwordHash = rs.getString(3),
+                            role = rs.getString(4),
+                            tokenVersion = rs.getInt(5),
+                            createdAt = rs.getLong(6),
+                        ),
+                    )
+                }
+                out
+            }
+        }
+
+    @Synchronized
+    fun userGetById(id: Long): UserRecord? =
+        connection.prepareStatement(
+            "SELECT id, username, password_hash, role, token_version, created_at FROM users WHERE id = ?",
+        ).use { ps ->
+            ps.setLong(1, id)
+            ps.executeQuery().use { rs ->
+                if (!rs.next()) null else UserRecord(
+                    id = rs.getLong(1),
+                    username = rs.getString(2),
+                    passwordHash = rs.getString(3),
+                    role = rs.getString(4),
+                    tokenVersion = rs.getInt(5),
+                    createdAt = rs.getLong(6),
+                )
+            }
+        }
+
+    @Synchronized
+    fun userGetByUsername(username: String): UserRecord? =
+        connection.prepareStatement(
+            "SELECT id, username, password_hash, role, token_version, created_at FROM users WHERE username = ?",
+        ).use { ps ->
+            ps.setString(1, username)
+            ps.executeQuery().use { rs ->
+                if (!rs.next()) null else UserRecord(
+                    id = rs.getLong(1),
+                    username = rs.getString(2),
+                    passwordHash = rs.getString(3),
+                    role = rs.getString(4),
+                    tokenVersion = rs.getInt(5),
+                    createdAt = rs.getLong(6),
+                )
+            }
+        }
+
+    @Synchronized
+    fun userCreate(username: String, passwordHash: String, role: String = "user", tokenVersion: Int = 1, explicitId: Long? = null): UserRecord {
+        val now = System.currentTimeMillis()
+        val id = if (explicitId != null) {
+            connection.prepareStatement(
+                "INSERT INTO users (id, username, password_hash, role, token_version, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            ).use { ps ->
+                ps.setLong(1, explicitId)
+                ps.setString(2, username)
+                ps.setString(3, passwordHash)
+                ps.setString(4, role)
+                ps.setInt(5, tokenVersion)
+                ps.setLong(6, now)
+                ps.executeUpdate()
+            }
+            explicitId
+        } else {
+            connection.prepareStatement(
+                "INSERT INTO users (username, password_hash, role, token_version, created_at) VALUES (?, ?, ?, ?, ?)",
+                java.sql.Statement.RETURN_GENERATED_KEYS,
+            ).use { ps ->
+                ps.setString(1, username)
+                ps.setString(2, passwordHash)
+                ps.setString(3, role)
+                ps.setInt(4, tokenVersion)
+                ps.setLong(5, now)
+                ps.executeUpdate()
+                ps.generatedKeys.use { rs -> if (rs.next()) rs.getLong(1) else 0L }
+            }
+        }
+        return UserRecord(id, username, passwordHash, role, tokenVersion, now)
+    }
+
+    @Synchronized
+    fun userUpdatePassword(id: Long, passwordHash: String): Int {
+        val nextVer = (userGetById(id)?.tokenVersion ?: 1) + 1
+        connection.prepareStatement("UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?").use { ps ->
+            ps.setString(1, passwordHash)
+            ps.setInt(2, nextVer)
+            ps.setLong(3, id)
+            ps.executeUpdate()
+        }
+        return nextVer
+    }
+
+    @Synchronized
+    fun userUpdateRole(id: Long, role: String): Boolean {
+        connection.prepareStatement("UPDATE users SET role = ? WHERE id = ?").use { ps ->
+            ps.setString(1, role)
+            ps.setLong(2, id)
+            return ps.executeUpdate() > 0
+        }
+    }
+
+    @Synchronized
+    fun userDelete(id: Long): Boolean {
+        val tables = listOf("favorites", "favorite_categories", "library", "library_categories", "categories", "watch_history", "read_history")
+        for (t in tables) {
+            connection.prepareStatement("DELETE FROM $t WHERE user_id = ?").use { ps ->
+                ps.setLong(1, id)
+                ps.executeUpdate()
+            }
+        }
+        connection.prepareStatement("DELETE FROM users WHERE id = ?").use { ps ->
+            ps.setLong(1, id)
+            return ps.executeUpdate() > 0
+        }
+    }
+
+    @Synchronized
+    fun favoriteAll(userId: Long): List<Favorite> =
+        connection.prepareStatement(
+            "SELECT source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name FROM favorites WHERE user_id = ?",
+        ).use { ps ->
+            ps.setLong(1, userId)
+            ps.executeQuery().use { rs ->
                 val out = mutableListOf<Favorite>()
                 while (rs.next()) {
                     out.add(
@@ -250,12 +551,13 @@ class SqliteStore(dbFile: File) : AutoCloseable {
         }
 
     @Synchronized
-    fun favoriteGet(sourceId: String, url: String): Favorite? =
+    fun favoriteGet(userId: Long, sourceId: String, url: String): Favorite? =
         connection.prepareStatement(
-            "SELECT source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name FROM favorites WHERE source_id = ? AND url = ?",
+            "SELECT source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name FROM favorites WHERE user_id = ? AND source_id = ? AND url = ?",
         ).use { ps ->
-            ps.setString(1, sourceId)
-            ps.setString(2, url)
+            ps.setLong(1, userId)
+            ps.setString(2, sourceId)
+            ps.setString(3, url)
             ps.executeQuery().use { rs ->
                 if (!rs.next()) null else Favorite(
                     sourceId = rs.getString(1),
@@ -271,49 +573,53 @@ class SqliteStore(dbFile: File) : AutoCloseable {
         }
 
     @Synchronized
-    fun favoriteUpsert(f: Favorite) {
+    fun favoriteUpsert(userId: Long, f: Favorite) {
         connection.prepareStatement(
-            """INSERT OR REPLACE INTO favorites (source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT OR REPLACE INTO favorites (user_id, source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         ).use { ps ->
-            ps.setString(1, f.sourceId)
-            ps.setString(2, f.url)
-            ps.setString(3, f.title)
-            ps.setString(4, f.thumbnailUrl)
-            ps.setString(5, f.type)
-            ps.setLong(6, f.addedAt)
-            ps.setString(7, f.lastReadUrl)
-            ps.setString(8, f.lastReadName)
+            ps.setLong(1, userId)
+            ps.setString(2, f.sourceId)
+            ps.setString(3, f.url)
+            ps.setString(4, f.title)
+            ps.setString(5, f.thumbnailUrl)
+            ps.setString(6, f.type)
+            ps.setLong(7, f.addedAt)
+            ps.setString(8, f.lastReadUrl)
+            ps.setString(9, f.lastReadName)
             ps.executeUpdate()
         }
     }
 
     @Synchronized
-    fun favoriteDelete(sourceId: String, url: String) {
-        connection.prepareStatement("DELETE FROM favorites WHERE source_id = ? AND url = ?").use { ps ->
-            ps.setString(1, sourceId)
-            ps.setString(2, url)
+    fun favoriteDelete(userId: Long, sourceId: String, url: String) {
+        connection.prepareStatement("DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND url = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.setString(2, sourceId)
+            ps.setString(3, url)
             ps.executeUpdate()
         }
     }
 
     @Synchronized
-    fun favoriteSetProgress(sourceId: String, url: String, lastReadUrl: String?, lastReadName: String?) {
-        connection.prepareStatement("UPDATE favorites SET last_read_url = ?, last_read_name = ? WHERE source_id = ? AND url = ?").use { ps ->
+    fun favoriteSetProgress(userId: Long, sourceId: String, url: String, lastReadUrl: String?, lastReadName: String?) {
+        connection.prepareStatement("UPDATE favorites SET last_read_url = ?, last_read_name = ? WHERE user_id = ? AND source_id = ? AND url = ?").use { ps ->
             ps.setString(1, lastReadUrl)
             ps.setString(2, lastReadName)
-            ps.setString(3, sourceId)
-            ps.setString(4, url)
+            ps.setLong(3, userId)
+            ps.setString(4, sourceId)
+            ps.setString(5, url)
             ps.executeUpdate()
         }
     }
 
     @Synchronized
-    fun watchAll(): List<WatchEntry> =
-        connection.createStatement().use { st ->
-            st.executeQuery(
-                "SELECT source_id, anime_url, ep_url, anime_title, ep_name, thumb, time_seconds, duration_seconds, updated_at, completed, episode_number FROM watch_history ORDER BY updated_at DESC",
-            ).use { rs ->
+    fun watchAll(userId: Long): List<WatchEntry> =
+        connection.prepareStatement(
+            "SELECT source_id, anime_url, ep_url, anime_title, ep_name, thumb, time_seconds, duration_seconds, updated_at, completed, episode_number FROM watch_history WHERE user_id = ? ORDER BY updated_at DESC",
+        ).use { ps ->
+            ps.setLong(1, userId)
+            ps.executeQuery().use { rs ->
                 val out = mutableListOf<WatchEntry>()
                 while (rs.next()) {
                     val epNum = rs.getInt(11)
@@ -338,32 +644,34 @@ class SqliteStore(dbFile: File) : AutoCloseable {
         }
 
     @Synchronized
-    fun watchUpsert(w: WatchEntry) {
+    fun watchUpsert(userId: Long, w: WatchEntry) {
         connection.prepareStatement(
-            """INSERT OR REPLACE INTO watch_history (source_id, anime_url, ep_url, anime_title, ep_name, thumb, time_seconds, duration_seconds, updated_at, completed, episode_number)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT OR REPLACE INTO watch_history (user_id, source_id, anime_url, ep_url, anime_title, ep_name, thumb, time_seconds, duration_seconds, updated_at, completed, episode_number)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         ).use { ps ->
-            ps.setString(1, w.sourceId)
-            ps.setString(2, w.animeUrl)
-            ps.setString(3, w.epUrl)
-            ps.setString(4, w.animeTitle)
-            ps.setString(5, w.epName)
-            ps.setString(6, w.thumb)
-            ps.setDouble(7, w.timeSeconds)
-            ps.setDouble(8, w.durationSeconds)
-            ps.setLong(9, w.updatedAt)
-            ps.setInt(10, if (w.completed) 1 else 0)
-            if (w.episodeNumber != null) ps.setInt(11, w.episodeNumber) else ps.setNull(11, java.sql.Types.INTEGER)
+            ps.setLong(1, userId)
+            ps.setString(2, w.sourceId)
+            ps.setString(3, w.animeUrl)
+            ps.setString(4, w.epUrl)
+            ps.setString(5, w.animeTitle)
+            ps.setString(6, w.epName)
+            ps.setString(7, w.thumb)
+            ps.setDouble(8, w.timeSeconds)
+            ps.setDouble(9, w.durationSeconds)
+            ps.setLong(10, w.updatedAt)
+            ps.setInt(11, if (w.completed) 1 else 0)
+            if (w.episodeNumber != null) ps.setInt(12, w.episodeNumber) else ps.setNull(12, java.sql.Types.INTEGER)
             ps.executeUpdate()
         }
     }
 
     @Synchronized
-    fun watchDelete(sourceId: String, animeUrl: String, epUrl: String) {
-        connection.prepareStatement("DELETE FROM watch_history WHERE source_id = ? AND anime_url = ? AND ep_url = ?").use { ps ->
-            ps.setString(1, sourceId)
-            ps.setString(2, animeUrl)
-            ps.setString(3, epUrl)
+    fun watchDelete(userId: Long, sourceId: String, animeUrl: String, epUrl: String) {
+        connection.prepareStatement("DELETE FROM watch_history WHERE user_id = ? AND source_id = ? AND anime_url = ? AND ep_url = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.setString(2, sourceId)
+            ps.setString(3, animeUrl)
+            ps.setString(4, epUrl)
             ps.executeUpdate()
         }
     }
@@ -464,11 +772,12 @@ class SqliteStore(dbFile: File) : AutoCloseable {
     }
 
     @Synchronized
-    fun categoriesAll(): List<Category> =
-        connection.createStatement().use { st ->
-            st.executeQuery(
-                "SELECT id, type, name, sort_order FROM categories ORDER BY type, sort_order, id",
-            ).use { rs ->
+    fun categoriesAll(userId: Long): List<Category> =
+        connection.prepareStatement(
+            "SELECT id, type, name, sort_order FROM categories WHERE user_id = ? ORDER BY type, sort_order, id",
+        ).use { ps ->
+            ps.setLong(1, userId)
+            ps.executeQuery().use { rs ->
                 val out = mutableListOf<Category>()
                 while (rs.next()) {
                     out.add(
@@ -485,19 +794,21 @@ class SqliteStore(dbFile: File) : AutoCloseable {
         }
 
     @Synchronized
-    fun categoryCreate(type: String, name: String): Category {
+    fun categoryCreate(userId: Long, type: String, name: String): Category {
         val cleanType = if (type == "anime") "anime" else "manga"
-        val nextOrder = connection.prepareStatement("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories WHERE type = ?").use { ps ->
-            ps.setString(1, cleanType)
+        val nextOrder = connection.prepareStatement("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories WHERE user_id = ? AND type = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.setString(2, cleanType)
             ps.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
         }
         val id = connection.prepareStatement(
-            "INSERT INTO categories (type, name, sort_order) VALUES (?, ?, ?)",
+            "INSERT INTO categories (user_id, type, name, sort_order) VALUES (?, ?, ?, ?)",
             java.sql.Statement.RETURN_GENERATED_KEYS,
         ).use { ps ->
-            ps.setString(1, cleanType)
-            ps.setString(2, name.trim())
-            ps.setInt(3, nextOrder)
+            ps.setLong(1, userId)
+            ps.setString(2, cleanType)
+            ps.setString(3, name.trim())
+            ps.setInt(4, nextOrder)
             ps.executeUpdate()
             ps.generatedKeys.use { rs -> if (rs.next()) rs.getLong(1) else 0L }
         }
@@ -505,34 +816,40 @@ class SqliteStore(dbFile: File) : AutoCloseable {
     }
 
     @Synchronized
-    fun categoryRename(id: Long, name: String): Boolean {
-        connection.prepareStatement("UPDATE categories SET name = ? WHERE id = ?").use { ps ->
+    fun categoryRename(userId: Long, id: Long, name: String): Boolean {
+        connection.prepareStatement("UPDATE categories SET name = ? WHERE id = ? AND user_id = ?").use { ps ->
             ps.setString(1, name.trim())
             ps.setLong(2, id)
+            ps.setLong(3, userId)
             return ps.executeUpdate() > 0
         }
     }
 
     @Synchronized
-    fun categoryDelete(id: Long) {
-        connection.prepareStatement("DELETE FROM favorite_categories WHERE category_id = ?").use { ps ->
+    fun categoryDelete(userId: Long, id: Long) {
+        val deleted = connection.prepareStatement("DELETE FROM categories WHERE id = ? AND user_id = ?").use { ps ->
             ps.setLong(1, id)
+            ps.setLong(2, userId)
+            ps.executeUpdate() > 0
+        }
+        if (!deleted) return
+        connection.prepareStatement("DELETE FROM favorite_categories WHERE user_id = ? AND category_id = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.setLong(2, id)
             ps.executeUpdate()
         }
-        connection.prepareStatement("DELETE FROM library_categories WHERE category_id = ?").use { ps ->
-            ps.setLong(1, id)
-            ps.executeUpdate()
-        }
-        connection.prepareStatement("DELETE FROM categories WHERE id = ?").use { ps ->
-            ps.setLong(1, id)
+        connection.prepareStatement("DELETE FROM library_categories WHERE user_id = ? AND category_id = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.setLong(2, id)
             ps.executeUpdate()
         }
     }
 
     @Synchronized
-    fun favoriteCategoriesMap(): Map<Pair<String, String>, List<Long>> =
-        connection.createStatement().use { st ->
-            st.executeQuery("SELECT source_id, url, category_id FROM favorite_categories").use { rs ->
+    fun favoriteCategoriesMap(userId: Long): Map<Pair<String, String>, List<Long>> =
+        connection.prepareStatement("SELECT source_id, url, category_id FROM favorite_categories WHERE user_id = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.executeQuery().use { rs ->
                 val out = mutableMapOf<Pair<String, String>, MutableList<Long>>()
                 while (rs.next()) {
                     val key = rs.getString(1) to rs.getString(2)
@@ -543,20 +860,23 @@ class SqliteStore(dbFile: File) : AutoCloseable {
         }
 
     @Synchronized
-    fun favoriteCategoriesSet(sourceId: String, url: String, categoryIds: List<Long>) {
-        connection.prepareStatement("DELETE FROM favorite_categories WHERE source_id = ? AND url = ?").use { ps ->
-            ps.setString(1, sourceId)
-            ps.setString(2, url)
+    fun favoriteCategoriesSet(userId: Long, sourceId: String, url: String, categoryIds: List<Long>) {
+        connection.prepareStatement("DELETE FROM favorite_categories WHERE user_id = ? AND source_id = ? AND url = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.setString(2, sourceId)
+            ps.setString(3, url)
             ps.executeUpdate()
         }
         if (categoryIds.isNotEmpty()) {
             connection.prepareStatement(
-                "INSERT OR IGNORE INTO favorite_categories (source_id, url, category_id) VALUES (?, ?, ?)",
+                "INSERT OR IGNORE INTO favorite_categories (user_id, source_id, url, category_id) SELECT ?, ?, ?, id FROM categories WHERE id = ? AND user_id = ?",
             ).use { ps ->
                 for (cid in categoryIds.distinct()) {
-                    ps.setString(1, sourceId)
-                    ps.setString(2, url)
-                    ps.setLong(3, cid)
+                    ps.setLong(1, userId)
+                    ps.setString(2, sourceId)
+                    ps.setString(3, url)
+                    ps.setLong(4, cid)
+                    ps.setLong(5, userId)
                     ps.addBatch()
                 }
                 ps.executeBatch()
@@ -565,11 +885,12 @@ class SqliteStore(dbFile: File) : AutoCloseable {
     }
 
     @Synchronized
-    fun libraryAll(): List<Favorite> =
-        connection.createStatement().use { st ->
-            st.executeQuery(
-                "SELECT source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name FROM library",
-            ).use { rs ->
+    fun libraryAll(userId: Long): List<Favorite> =
+        connection.prepareStatement(
+            "SELECT source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name FROM library WHERE user_id = ?",
+        ).use { ps ->
+            ps.setLong(1, userId)
+            ps.executeQuery().use { rs ->
                 val out = mutableListOf<Favorite>()
                 while (rs.next()) {
                     out.add(
@@ -590,12 +911,13 @@ class SqliteStore(dbFile: File) : AutoCloseable {
         }
 
     @Synchronized
-    fun libraryGet(sourceId: String, url: String): Favorite? =
+    fun libraryGet(userId: Long, sourceId: String, url: String): Favorite? =
         connection.prepareStatement(
-            "SELECT source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name FROM library WHERE source_id = ? AND url = ?",
+            "SELECT source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name FROM library WHERE user_id = ? AND source_id = ? AND url = ?",
         ).use { ps ->
-            ps.setString(1, sourceId)
-            ps.setString(2, url)
+            ps.setLong(1, userId)
+            ps.setString(2, sourceId)
+            ps.setString(3, url)
             ps.executeQuery().use { rs ->
                 if (!rs.next()) null else Favorite(
                     sourceId = rs.getString(1),
@@ -611,47 +933,51 @@ class SqliteStore(dbFile: File) : AutoCloseable {
         }
 
     @Synchronized
-    fun libraryUpsert(f: Favorite) {
+    fun libraryUpsert(userId: Long, f: Favorite) {
         connection.prepareStatement(
-            """INSERT OR REPLACE INTO library (source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT OR REPLACE INTO library (user_id, source_id, url, title, thumbnail_url, type, added_at, last_read_url, last_read_name)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         ).use { ps ->
-            ps.setString(1, f.sourceId)
-            ps.setString(2, f.url)
-            ps.setString(3, f.title)
-            ps.setString(4, f.thumbnailUrl)
-            ps.setString(5, f.type)
-            ps.setLong(6, f.addedAt)
-            ps.setString(7, f.lastReadUrl)
-            ps.setString(8, f.lastReadName)
+            ps.setLong(1, userId)
+            ps.setString(2, f.sourceId)
+            ps.setString(3, f.url)
+            ps.setString(4, f.title)
+            ps.setString(5, f.thumbnailUrl)
+            ps.setString(6, f.type)
+            ps.setLong(7, f.addedAt)
+            ps.setString(8, f.lastReadUrl)
+            ps.setString(9, f.lastReadName)
             ps.executeUpdate()
         }
     }
 
     @Synchronized
-    fun libraryDelete(sourceId: String, url: String) {
-        connection.prepareStatement("DELETE FROM library WHERE source_id = ? AND url = ?").use { ps ->
-            ps.setString(1, sourceId)
-            ps.setString(2, url)
+    fun libraryDelete(userId: Long, sourceId: String, url: String) {
+        connection.prepareStatement("DELETE FROM library WHERE user_id = ? AND source_id = ? AND url = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.setString(2, sourceId)
+            ps.setString(3, url)
             ps.executeUpdate()
         }
     }
 
     @Synchronized
-    fun librarySetProgress(sourceId: String, url: String, lastReadUrl: String?, lastReadName: String?) {
-        connection.prepareStatement("UPDATE library SET last_read_url = ?, last_read_name = ? WHERE source_id = ? AND url = ?").use { ps ->
+    fun librarySetProgress(userId: Long, sourceId: String, url: String, lastReadUrl: String?, lastReadName: String?) {
+        connection.prepareStatement("UPDATE library SET last_read_url = ?, last_read_name = ? WHERE user_id = ? AND source_id = ? AND url = ?").use { ps ->
             ps.setString(1, lastReadUrl)
             ps.setString(2, lastReadName)
-            ps.setString(3, sourceId)
-            ps.setString(4, url)
+            ps.setLong(3, userId)
+            ps.setString(4, sourceId)
+            ps.setString(5, url)
             ps.executeUpdate()
         }
     }
 
     @Synchronized
-    fun libraryCategoriesMap(): Map<Pair<String, String>, List<Long>> =
-        connection.createStatement().use { st ->
-            st.executeQuery("SELECT source_id, url, category_id FROM library_categories").use { rs ->
+    fun libraryCategoriesMap(userId: Long): Map<Pair<String, String>, List<Long>> =
+        connection.prepareStatement("SELECT source_id, url, category_id FROM library_categories WHERE user_id = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.executeQuery().use { rs ->
                 val out = mutableMapOf<Pair<String, String>, MutableList<Long>>()
                 while (rs.next()) {
                     val key = rs.getString(1) to rs.getString(2)
@@ -662,20 +988,23 @@ class SqliteStore(dbFile: File) : AutoCloseable {
         }
 
     @Synchronized
-    fun libraryCategoriesSet(sourceId: String, url: String, categoryIds: List<Long>) {
-        connection.prepareStatement("DELETE FROM library_categories WHERE source_id = ? AND url = ?").use { ps ->
-            ps.setString(1, sourceId)
-            ps.setString(2, url)
+    fun libraryCategoriesSet(userId: Long, sourceId: String, url: String, categoryIds: List<Long>) {
+        connection.prepareStatement("DELETE FROM library_categories WHERE user_id = ? AND source_id = ? AND url = ?").use { ps ->
+            ps.setLong(1, userId)
+            ps.setString(2, sourceId)
+            ps.setString(3, url)
             ps.executeUpdate()
         }
         if (categoryIds.isNotEmpty()) {
             connection.prepareStatement(
-                "INSERT OR IGNORE INTO library_categories (source_id, url, category_id) VALUES (?, ?, ?)",
+                "INSERT OR IGNORE INTO library_categories (user_id, source_id, url, category_id) SELECT ?, ?, ?, id FROM categories WHERE id = ? AND user_id = ?",
             ).use { ps ->
                 for (cid in categoryIds.distinct()) {
-                    ps.setString(1, sourceId)
-                    ps.setString(2, url)
-                    ps.setLong(3, cid)
+                    ps.setLong(1, userId)
+                    ps.setString(2, sourceId)
+                    ps.setString(3, url)
+                    ps.setLong(4, cid)
+                    ps.setLong(5, userId)
                     ps.addBatch()
                 }
                 ps.executeBatch()
@@ -684,11 +1013,12 @@ class SqliteStore(dbFile: File) : AutoCloseable {
     }
 
     @Synchronized
-    fun readHistoryAll(): List<ReadHistoryEntry> =
-        connection.createStatement().use { st ->
-            st.executeQuery(
-                "SELECT source_id, manga_url, chapter_url, manga_title, chapter_name, thumb, updated_at FROM read_history ORDER BY updated_at DESC",
-            ).use { rs ->
+    fun readHistoryAll(userId: Long): List<ReadHistoryEntry> =
+        connection.prepareStatement(
+            "SELECT source_id, manga_url, chapter_url, manga_title, chapter_name, thumb, updated_at FROM read_history WHERE user_id = ? ORDER BY updated_at DESC",
+        ).use { ps ->
+            ps.setLong(1, userId)
+            ps.executeQuery().use { rs ->
                 val out = mutableListOf<ReadHistoryEntry>()
                 while (rs.next()) {
                     out.add(
@@ -708,35 +1038,39 @@ class SqliteStore(dbFile: File) : AutoCloseable {
         }
 
     @Synchronized
-    fun readHistoryUpsert(r: ReadHistoryEntry) {
+    fun readHistoryUpsert(userId: Long, r: ReadHistoryEntry) {
         connection.prepareStatement(
-            """INSERT OR REPLACE INTO read_history (source_id, manga_url, chapter_url, manga_title, chapter_name, thumb, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT OR REPLACE INTO read_history (user_id, source_id, manga_url, chapter_url, manga_title, chapter_name, thumb, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
         ).use { ps ->
-            ps.setString(1, r.sourceId)
-            ps.setString(2, r.mangaUrl)
-            ps.setString(3, r.chapterUrl)
-            ps.setString(4, r.mangaTitle)
-            ps.setString(5, r.chapterName)
-            ps.setString(6, r.thumb)
-            ps.setLong(7, r.updatedAt)
+            ps.setLong(1, userId)
+            ps.setString(2, r.sourceId)
+            ps.setString(3, r.mangaUrl)
+            ps.setString(4, r.chapterUrl)
+            ps.setString(5, r.mangaTitle)
+            ps.setString(6, r.chapterName)
+            ps.setString(7, r.thumb)
+            ps.setLong(8, r.updatedAt)
             ps.executeUpdate()
         }
     }
 
     @Synchronized
-    fun readHistoryDelete(sourceId: String, mangaUrl: String, chapterUrl: String) {
+    fun readHistoryDelete(userId: Long, sourceId: String, mangaUrl: String, chapterUrl: String) {
         connection.prepareStatement(
-            "DELETE FROM read_history WHERE source_id = ? AND manga_url = ? AND chapter_url = ?",
+            "DELETE FROM read_history WHERE user_id = ? AND source_id = ? AND manga_url = ? AND chapter_url = ?",
         ).use { ps ->
-            ps.setString(1, sourceId)
-            ps.setString(2, mangaUrl)
-            ps.setString(3, chapterUrl)
+            ps.setLong(1, userId)
+            ps.setString(2, sourceId)
+            ps.setString(3, mangaUrl)
+            ps.setString(4, chapterUrl)
             ps.executeUpdate()
         }
     }
 
     override fun close() {
-        runCatching { connection.close() }
+        if (!isSharedInstance) {
+            runCatching { connection.close() }
+        }
     }
 }

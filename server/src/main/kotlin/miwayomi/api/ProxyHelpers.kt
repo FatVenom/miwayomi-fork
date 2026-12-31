@@ -9,7 +9,22 @@ import okhttp3.Headers
 import okhttp3.OkHttpClient
 import java.net.URI
 import java.net.URLDecoder
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
+
+private val streamClientCache = Collections.synchronizedMap(WeakHashMap<OkHttpClient, OkHttpClient>())
+
+private fun streamClientFor(client: OkHttpClient): OkHttpClient {
+    synchronized(streamClientCache) {
+        return streamClientCache.getOrPut(client) {
+            client.newBuilder()
+                .callTimeout(0, TimeUnit.MILLISECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build()
+        }
+    }
+}
 
 fun parseHeadersParam(raw: String?): Map<String, String> {
     if (raw.isNullOrBlank()) return emptyMap()
@@ -50,10 +65,7 @@ fun buildClientAndHeaders(
         client = network.client
         baseHeaders = Headers.Builder().build()
     }
-    val streamClient = client.newBuilder()
-        .callTimeout(0, TimeUnit.MILLISECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
+    val streamClient = streamClientFor(client)
     val headers = Headers.Builder().apply {
         baseHeaders.forEach { (k, v) -> add(k, v) }
         custom.forEach { (k, v) -> set(k, v) }

@@ -1,10 +1,13 @@
 package miwayomi.auth
 
 import android.compat.CompatRuntime
+import android.compat.UserContextHolder
 import eu.kanade.tachiyomi.network.SqliteStore
+import eu.kanade.tachiyomi.network.UserRecord
 import io.ktor.http.Cookie
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.origin
+import kotlinx.coroutines.ThreadContextElement
 import miwayomi.di.ConfigHolder
 import java.io.File
 import java.security.MessageDigest
@@ -15,9 +18,33 @@ import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.coroutines.CoroutineContext
+
+data class AuthUser(
+    val id: Long,
+    val username: String,
+    val role: String,
+)
+
+class UserCoroutineContext(
+    private val userKey: String?,
+) : ThreadContextElement<String?> {
+    companion object Key : CoroutineContext.Key<UserCoroutineContext>
+    override val key: CoroutineContext.Key<*> get() = Key
+
+    override fun updateThreadContext(context: CoroutineContext): String? {
+        val prev = UserContextHolder.get()
+        UserContextHolder.set(userKey)
+        return prev
+    }
+
+    override fun restoreThreadContext(context: CoroutineContext, oldState: String?) {
+        UserContextHolder.set(oldState)
+    }
+}
 
 class AuthManager(
-    private val store: SqliteStore = SqliteStore(File(CompatRuntime.cacheDir, "miwayomi.db")),
+    private val store: SqliteStore = SqliteStore.shared(File(CompatRuntime.cacheDir, "miwayomi.db")),
 ) {
     companion object {
         const val SESSION_COOKIE = "miwayomi_session"
@@ -25,6 +52,7 @@ class AuthManager(
         private const val KV_HASH = "auth_password_hash"
         private const val KV_SECRET = "auth_hmac_secret"
         private const val KV_VERSION = "auth_token_version"
+        private const val KV_ALLOW_SIGNUP = "auth_allow_signup"
 
         private const val PBKDF2_ITERATIONS = 120_000
         private const val PBKDF2_KEY_BITS = 256
@@ -43,8 +71,39 @@ class AuthManager(
     @Volatile
     private var cachedSecret: ByteArray? = null
 
-    @Volatile
-    private var cachedVersion: Int? = null
+    init {
+        migrateLegacyAccount()
+    }
+
+    @Synchronized
+    private fun migrateLegacyAccount() {
+        if (store.userCount() == 0) {
+            val legacyUser = store.kvGet(KV_USER)
+            val legacyHash = store.kvGet(KV_HASH)
+            val legacyVer = store.kvGet(KV_VERSION)?.toIntOrNull() ?: 1
+            if (!legacyUser.isNullOrBlank() && !legacyHash.isNullOrBlank()) {
+                store.userCreate(
+                    username = legacyUser.trim(),
+                    passwordHash = legacyHash,
+                    role = "admin",
+                    tokenVersion = legacyVer,
+                    explicitId = 1L,
+                )
+                CompatRuntime.migrateLegacySourcePrefsToUser("u1")
+            } else if (isLockedByEnv) {
+                val envUser = (ConfigHolder.config.authUser ?: "admin").trim().ifEmpty { "admin" }
+                store.userCreate(
+                    username = envUser,
+                    passwordHash = hashPassword(ConfigHolder.config.authPass ?: "admin"),
+                    role = "admin",
+                    tokenVersion = 1,
+                    explicitId = 1L,
+                )
+                CompatRuntime.migrateLegacySourcePrefsToUser("u1")
+            }
+        }
+        ensureSecret()
+    }
 
     val isEnabled: Boolean
         get() = ConfigHolder.config.authEnabled
@@ -53,67 +112,119 @@ class AuthManager(
         get() = ConfigHolder.config.authPass != null
 
     val isConfigured: Boolean
-        get() = isLockedByEnv || (store.kvGet(KV_USER) != null && store.kvGet(KV_HASH) != null)
+        get() = isLockedByEnv || store.userCount() > 0
 
-    fun configuredUsername(): String? =
-        if (isLockedByEnv) (ConfigHolder.config.authUser ?: "admin")
-        else store.kvGet(KV_USER)
+    fun allowSignup(): Boolean = store.kvGet(KV_ALLOW_SIGNUP) == "true"
 
     @Synchronized
-    fun setup(username: String, password: String): String? {
-        if (!isEnabled) return "authentication is disabled"
-        if (isLockedByEnv) return "credentials are managed via environment/CLI"
-        if (isConfigured) return "account is already configured"
-        val user = username.trim()
-        if (user.length !in 1..64) return "username must be 1 to 64 characters"
-        if (password.length < 4) return "password must be at least 4 characters"
+    fun setAllowSignup(allow: Boolean) {
+        store.kvSet(KV_ALLOW_SIGNUP, if (allow) "true" else "false")
+    }
 
-        store.kvSet(KV_USER, user)
-        store.kvSet(KV_HASH, hashPassword(password))
+    @Synchronized
+    fun setup(username: String, password: String): Pair<String?, AuthUser?> {
+        if (!isEnabled) return "authentication is disabled" to null
+        if (isLockedByEnv) return "credentials are managed via environment/CLI" to null
+        if (store.userCount() > 0) return "account is already configured" to null
+        val user = username.trim()
+        if (user.length !in 1..64) return "username must be 1 to 64 characters" to null
+        if (password.length < 4) return "password must be at least 4 characters" to null
+
+        val created = store.userCreate(user, hashPassword(password), role = "admin", explicitId = 1L)
+        CompatRuntime.migrateLegacySourcePrefsToUser("u${created.id}")
         ensureSecret()
-        if (store.kvGet(KV_VERSION) == null) {
-            store.kvSet(KV_VERSION, "1")
-            cachedVersion = 1
-        }
-        return null
+        return null to AuthUser(created.id, created.username, created.role)
+    }
+
+    @Synchronized
+    fun createUser(username: String, password: String, role: String = "user"): Pair<String?, UserRecord?> {
+        val user = username.trim()
+        if (user.length !in 1..64) return "username must be 1 to 64 characters" to null
+        if (password.length < 4) return "password must be at least 4 characters" to null
+        if (store.userGetByUsername(user) != null) return "username already exists" to null
+        val cleanRole = if (role == "admin") "admin" else "user"
+        val created = store.userCreate(user, hashPassword(password), role = cleanRole)
+        return null to created
     }
 
     enum class LoginResult { OK, INVALID, RATE_LIMITED, NOT_CONFIGURED }
 
-    fun login(username: String, password: String, clientIp: String): LoginResult {
-        if (!isConfigured) return LoginResult.NOT_CONFIGURED
-        if (isRateLimited(clientIp)) return LoginResult.RATE_LIMITED
+    data class LoginOutcome(val result: LoginResult, val user: AuthUser? = null)
 
-        val ok = verifyCredentials(username.trim(), password)
-        if (ok) {
+    fun login(username: String, password: String, clientIp: String): LoginOutcome {
+        if (!isConfigured) return LoginOutcome(LoginResult.NOT_CONFIGURED)
+        if (isRateLimited(clientIp)) return LoginOutcome(LoginResult.RATE_LIMITED)
+
+        val user = verifyCredentials(username.trim(), password)
+        if (user != null) {
             attempts.remove(clientIp)
-            return LoginResult.OK
+            return LoginOutcome(LoginResult.OK, user)
         }
         recordFailure(clientIp)
-        return LoginResult.INVALID
+        return LoginOutcome(LoginResult.INVALID)
     }
 
-    @Synchronized
-    fun changePassword(currentPassword: String, newPassword: String): String? {
-        if (isLockedByEnv) return "credentials are managed via environment/CLI"
-        val user = configuredUsername() ?: return "account not configured"
-        if (!verifyCredentials(user, currentPassword)) return "current password is incorrect"
-        if (newPassword.length < 4) return "new password must be at least 4 characters"
+    fun isSignupRateLimited(clientIp: String): Boolean = isRateLimited("signup:$clientIp")
 
-        store.kvSet(KV_HASH, hashPassword(newPassword))
-        val nextVer = tokenVersion() + 1
-        store.kvSet(KV_VERSION, nextVer.toString())
-        cachedVersion = nextVer
+    fun recordSignupAttempt(clientIp: String) = recordFailure("signup:$clientIp")
+
+    @Synchronized
+    fun changeOwnPassword(userId: Long, currentPassword: String, newPassword: String): String? {
+        val rec = store.userGetById(userId) ?: return "account not found"
+        if (isLockedByEnv && rec.id == 1L) return "admin credentials are managed via environment/CLI"
+        if (!verifyPbkdf2(currentPassword, rec.passwordHash)) return "current password is incorrect"
+        if (newPassword.length < 4) return "new password must be at least 4 characters"
+        store.userUpdatePassword(userId, hashPassword(newPassword))
         return null
     }
 
-    fun isAuthenticated(call: ApplicationCall): Boolean {
-        if (!isEnabled) return true
-        if (!isConfigured) return false
+    @Synchronized
+    fun adminResetPassword(targetUserId: Long, newPassword: String): String? {
+        val rec = store.userGetById(targetUserId) ?: return "user not found"
+        if (isLockedByEnv && rec.id == 1L) return "admin credentials are managed via environment/CLI"
+        if (newPassword.length < 4) return "new password must be at least 4 characters"
+        store.userUpdatePassword(targetUserId, hashPassword(newPassword))
+        return null
+    }
+
+    @Synchronized
+    fun adminUpdateRole(actingUserId: Long, targetUserId: Long, newRole: String): String? {
+        if (newRole != "admin" && newRole != "user") return "invalid role"
+        val rec = store.userGetById(targetUserId) ?: return "user not found"
+        if (rec.id == actingUserId && newRole != "admin") return "cannot remove your own admin role"
+        if (rec.role == "admin" && newRole != "admin") {
+            val adminCount = store.userAll().count { it.role == "admin" }
+            if (adminCount <= 1) return "cannot demote the last admin"
+        }
+        store.userUpdateRole(targetUserId, newRole)
+        return null
+    }
+
+    @Synchronized
+    fun adminDeleteUser(actingUserId: Long, targetUserId: Long): String? {
+        if (targetUserId == actingUserId) return "cannot delete your own account"
+        val rec = store.userGetById(targetUserId) ?: return "user not found"
+        if (rec.role == "admin") {
+            val adminCount = store.userAll().count { it.role == "admin" }
+            if (adminCount <= 1) return "cannot delete the last admin"
+        }
+        store.userDelete(targetUserId)
+        CompatRuntime.deleteUserPrefs("u$targetUserId")
+        return null
+    }
+
+    fun listUsers(): List<UserRecord> = store.userAll()
+
+    fun authenticate(call: ApplicationCall): AuthUser? {
+        if (!isEnabled) {
+            val first = store.userGetById(1L) ?: store.userAll().firstOrNull()
+            return AuthUser(first?.id ?: 1L, first?.username ?: "admin", "admin")
+        }
+        if (!isConfigured) return null
 
         val cookieToken = call.request.cookies[SESSION_COOKIE]
-        if (cookieToken != null && verifyToken(cookieToken) != null) {
-            return true
+        if (cookieToken != null) {
+            verifyToken(cookieToken)?.let { return it }
         }
 
         val authHeader = call.request.headers["Authorization"]
@@ -126,23 +237,17 @@ class AuthManager(
                 if (sep > 0) {
                     val u = raw.substring(0, sep)
                     val p = raw.substring(sep + 1)
-                    if (verifyCredentials(u, p)) return true
+                    verifyCredentials(u.trim(), p)?.let { return it }
                 }
             }
         }
-        return false
+        return null
     }
 
-    fun sessionUsername(call: ApplicationCall): String? {
-        if (!isEnabled) return null
-        call.request.cookies[SESSION_COOKIE]?.let { tok ->
-            verifyToken(tok)?.let { return it }
-        }
-        return configuredUsername()
-    }
-
-    fun issueSessionCookie(call: ApplicationCall, username: String, rememberMe: Boolean) {
-        val token = createToken(username)
+    fun issueSessionCookie(call: ApplicationCall, user: AuthUser, rememberMe: Boolean) {
+        val rec = store.userGetById(user.id)
+        val ver = rec?.tokenVersion ?: 1
+        val token = createToken(user.id, ver)
         val isHttps = call.request.headers["X-Forwarded-Proto"]?.equals("https", ignoreCase = true) == true ||
             call.request.origin.scheme.equals("https", ignoreCase = true)
         call.response.cookies.append(
@@ -171,19 +276,23 @@ class AuthManager(
         )
     }
 
-    private fun verifyCredentials(username: String, password: String): Boolean {
-        val expectedUser = configuredUsername() ?: return false
-        val userOk = constantTimeEquals(username.toByteArray(Charsets.UTF_8), expectedUser.toByteArray(Charsets.UTF_8))
-        val passOk = if (isLockedByEnv) {
-            val expectedPass = ConfigHolder.config.authPass ?: return false
-            val a = sha256(password.toByteArray(Charsets.UTF_8))
-            val b = sha256(expectedPass.toByteArray(Charsets.UTF_8))
-            MessageDigest.isEqual(a, b)
-        } else {
-            val stored = store.kvGet(KV_HASH) ?: return false
-            verifyPbkdf2(password, stored)
+    private fun verifyCredentials(username: String, password: String): AuthUser? {
+        if (isLockedByEnv) {
+            val envUser = (ConfigHolder.config.authUser ?: "admin").trim()
+            val envPass = ConfigHolder.config.authPass
+            if (envPass != null && constantTimeEquals(username.toByteArray(Charsets.UTF_8), envUser.toByteArray(Charsets.UTF_8))) {
+                val a = sha256(password.toByteArray(Charsets.UTF_8))
+                val b = sha256(envPass.toByteArray(Charsets.UTF_8))
+                if (MessageDigest.isEqual(a, b)) {
+                    val row = store.userGetByUsername(envUser) ?: store.userGetById(1L)
+                    return AuthUser(row?.id ?: 1L, envUser, "admin")
+                }
+                return null
+            }
         }
-        return userOk && passOk
+        val rec = store.userGetByUsername(username) ?: return null
+        if (!verifyPbkdf2(password, rec.passwordHash)) return null
+        return AuthUser(rec.id, rec.username, rec.role)
     }
 
     private fun hashPassword(password: String): String {
@@ -212,31 +321,46 @@ class AuthManager(
         }
     }
 
-    private fun createToken(username: String): String {
-        val userB64 = b64Enc.encodeToString(username.toByteArray(Charsets.UTF_8))
+    private fun createToken(userId: Long, version: Int): String {
         val exp = System.currentTimeMillis() + SESSION_TTL_MS
-        val ver = tokenVersion()
-        val payload = "$userB64.$exp.$ver"
+        val payload = "v2.$userId.$exp.$version"
         val sig = hmac(payload)
         return "$payload.${b64Enc.encodeToString(sig)}"
     }
 
-    private fun verifyToken(token: String): String? {
+    private fun verifyToken(token: String): AuthUser? {
         val parts = token.split('.')
-        if (parts.size != 4) return null
-        val payload = "${parts[0]}.${parts[1]}.${parts[2]}"
-        val actualSig = hmac(payload)
-        val givenSig = runCatching { b64Dec.decode(parts[3]) }.getOrNull() ?: return null
-        if (!MessageDigest.isEqual(actualSig, givenSig)) return null
+        if (parts.size == 5 && parts[0] == "v2") {
+            val payload = "${parts[0]}.${parts[1]}.${parts[2]}.${parts[3]}"
+            val actualSig = hmac(payload)
+            val givenSig = runCatching { b64Dec.decode(parts[4]) }.getOrNull() ?: return null
+            if (!MessageDigest.isEqual(actualSig, givenSig)) return null
 
-        val exp = parts[1].toLongOrNull() ?: return null
-        if (System.currentTimeMillis() > exp) return null
-        val ver = parts[2].toIntOrNull() ?: return null
-        if (ver != tokenVersion()) return null
+            val uid = parts[1].toLongOrNull() ?: return null
+            val exp = parts[2].toLongOrNull() ?: return null
+            if (System.currentTimeMillis() > exp) return null
+            val ver = parts[3].toIntOrNull() ?: return null
 
-        val user = runCatching { String(b64Dec.decode(parts[0]), Charsets.UTF_8) }.getOrNull() ?: return null
-        if (user != configuredUsername()) return null
-        return user
+            val rec = store.userGetById(uid) ?: return null
+            if (ver != rec.tokenVersion) return null
+            val displayUser = if (isLockedByEnv && rec.id == 1L) (ConfigHolder.config.authUser ?: rec.username) else rec.username
+            return AuthUser(rec.id, displayUser, rec.role)
+        }
+        // Backward compatibility for v1.1 single-user tokens
+        if (parts.size == 4) {
+            val payload = "${parts[0]}.${parts[1]}.${parts[2]}"
+            val actualSig = hmac(payload)
+            val givenSig = runCatching { b64Dec.decode(parts[3]) }.getOrNull() ?: return null
+            if (!MessageDigest.isEqual(actualSig, givenSig)) return null
+            val exp = parts[1].toLongOrNull() ?: return null
+            if (System.currentTimeMillis() > exp) return null
+            val ver = parts[2].toIntOrNull() ?: return null
+            val uname = runCatching { String(b64Dec.decode(parts[0]), Charsets.UTF_8) }.getOrNull() ?: return null
+            val rec = store.userGetByUsername(uname) ?: return null
+            if (ver != rec.tokenVersion) return null
+            return AuthUser(rec.id, rec.username, rec.role)
+        }
+        return null
     }
 
     private fun ensureSecret(): ByteArray {
@@ -256,13 +380,6 @@ class AuthManager(
         }
     }
 
-    private fun tokenVersion(): Int {
-        cachedVersion?.let { return it }
-        val v = store.kvGet(KV_VERSION)?.toIntOrNull() ?: 1
-        cachedVersion = v
-        return v
-    }
-
     private fun hmac(data: String): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(ensureSecret(), "HmacSHA256"))
@@ -275,19 +392,19 @@ class AuthManager(
     private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean =
         MessageDigest.isEqual(sha256(a), sha256(b))
 
-    private fun isRateLimited(ip: String): Boolean {
+    private fun isRateLimited(key: String): Boolean {
         val now = System.currentTimeMillis()
-        val bucket = attempts[ip] ?: return false
+        val bucket = attempts[key] ?: return false
         if (now > bucket.resetAt) {
-            attempts.remove(ip)
+            attempts.remove(key)
             return false
         }
         return bucket.count >= MAX_ATTEMPTS
     }
 
-    private fun recordFailure(ip: String) {
+    private fun recordFailure(key: String) {
         val now = System.currentTimeMillis()
-        attempts.compute(ip) { _, prev ->
+        attempts.compute(key) { _, prev ->
             if (prev == null || now > prev.resetAt) AttemptBucket(1, now + WINDOW_MS)
             else prev.apply { count++ }
         }

@@ -16,7 +16,7 @@ docker compose up -d --build
 
 ### Option B — Standalone container (reusing an existing FlareSolverr stack)
 
-Build the image locally (`gradle:8.10.2-jdk21` build stage + `eclipse-temurin:21-jre` runtime stage):
+Build the image locally (`gradle:8.14.9-jdk21` build stage + `eclipse-temurin:21-jre` runtime stage):
 
 ```bash
 docker build -t miwayomi-fork:latest .
@@ -49,7 +49,7 @@ docker run -d \
 
 ## 2. Cross-platform fat JAR (`miwayomi-all.jar`)
 
-Requires **JDK 21** (the Gradle wrapper downloads Gradle 8.10.2 automatically):
+Requires **JDK 21** (the Gradle wrapper downloads Gradle 8.14.9 automatically):
 
 ```bash
 # Linux / macOS
@@ -86,14 +86,14 @@ jpackage `
   --main-class miwayomi.desktop.DesktopMainKt `
   --name miwayomi `
   --type exe `
-  --app-version "1.2" `
+  --app-version "1.3" `
   --vendor miwayomi `
   --win-menu `
   --win-shortcut `
   --dest dist
 ```
 
-Output: `dist/miwayomi-1.2.exe` (includes its own JRE; no Java required on the target PC).
+Output: `dist/miwayomi-1.3.exe` (includes its own JRE; no Java required on the target PC).
 
 ### B) Lightweight Windows installer without JRE (`-nojre` via NSIS)
 
@@ -106,14 +106,14 @@ Can be built from Linux or macOS without a Windows machine (requires **JDK 21** 
 #   Arch:          yay -S nsis
 
 ./gradlew :server:shadowJar --no-daemon
-./packaging/build-installer.sh 1.2
+./packaging/build-installer.sh 1.3
 # Output: packaging/dist/miwayomi-setup.exe
 ```
 
 To bundle a Windows JRE into the NSIS installer instead:
 
 ```bash
-JRE_ZIP=/path/to/temurin-21-jdk_windows-x64_bin.zip ./packaging/build-installer.sh 1.2
+JRE_ZIP=/path/to/temurin-21-jdk_windows-x64_bin.zip ./packaging/build-installer.sh 1.3
 ```
 
 ---

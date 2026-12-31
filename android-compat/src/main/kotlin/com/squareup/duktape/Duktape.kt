@@ -1,5 +1,6 @@
 package com.squareup.duktape
 
+import android.compat.GraalJsEngineHolder
 import org.graalvm.polyglot.Context as GraalContext
 
 class Duktape private constructor(
@@ -32,6 +33,7 @@ class Duktape private constructor(
         @JvmStatic
         fun create(): Duktape {
             val ctx = GraalContext.newBuilder("js")
+                .engine(GraalJsEngineHolder.engine)
                 .allowAllAccess(true)
                 .allowExperimentalOptions(true)
                 .build()

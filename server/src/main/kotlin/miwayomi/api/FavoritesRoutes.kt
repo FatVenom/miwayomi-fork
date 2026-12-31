@@ -96,32 +96,36 @@ fun Favorite.toDto(categories: List<Long> = emptyList()) = FavoriteDto(
 fun Category.toDto() = CategoryDto(id = id, type = type, name = name, sortOrder = sortOrder)
 
 fun Application.registerFavoritesApi() {
-    val store = SqliteStore(File(CompatRuntime.cacheDir, "miwayomi.db"))
+    val store = SqliteStore.shared(File(CompatRuntime.cacheDir, "miwayomi.db"))
 
     routing {
         get("/api/v1/favorites") {
-            val catMap = store.favoriteCategoriesMap()
-            call.respond(store.favoriteAll().map { it.toDto(catMap[it.sourceId to it.url] ?: emptyList()) })
+            val uid = call.currentUserId()
+            val catMap = store.favoriteCategoriesMap(uid)
+            call.respond(store.favoriteAll(uid).map { it.toDto(catMap[it.sourceId to it.url] ?: emptyList()) })
         }
 
         get("/api/v1/favorites/check") {
+            val uid = call.currentUserId()
             val sourceId = call.request.queryParameters["sourceId"]
             val url = call.request.queryParameters["url"]
             if (sourceId.isNullOrBlank() || url.isNullOrBlank()) {
                 return@get call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "sourceId and url are required"))
             }
-            val fav = store.favoriteGet(sourceId, url)
-            val cats = if (fav != null) store.favoriteCategoriesMap()[sourceId to url] ?: emptyList() else emptyList()
+            val fav = store.favoriteGet(uid, sourceId, url)
+            val cats = if (fav != null) store.favoriteCategoriesMap(uid)[sourceId to url] ?: emptyList() else emptyList()
             call.respond(FavoriteResultDto(ok = fav != null, favorite = fav?.toDto(cats)))
         }
 
         post("/api/v1/favorites") {
+            val uid = call.currentUserId()
             val req = runCatching { call.receive<FavoriteReqDto>() }.getOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "invalid body"))
             if (req.sourceId.isBlank() || req.url.isBlank()) {
                 return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "sourceId and url are required"))
             }
             store.favoriteUpsert(
+                uid,
                 Favorite(
                     sourceId = req.sourceId,
                     url = req.url,
@@ -132,36 +136,40 @@ fun Application.registerFavoritesApi() {
                 ),
             )
             if (req.categoryIds.isNotEmpty()) {
-                store.favoriteCategoriesSet(req.sourceId, req.url, req.categoryIds)
+                store.favoriteCategoriesSet(uid, req.sourceId, req.url, req.categoryIds)
             }
-            val cats = store.favoriteCategoriesMap()[req.sourceId to req.url] ?: emptyList()
-            call.respond(FavoriteResultDto(true, favorite = store.favoriteGet(req.sourceId, req.url)?.toDto(cats)))
+            val cats = store.favoriteCategoriesMap(uid)[req.sourceId to req.url] ?: emptyList()
+            call.respond(FavoriteResultDto(true, favorite = store.favoriteGet(uid, req.sourceId, req.url)?.toDto(cats)))
         }
 
         delete("/api/v1/favorites") {
+            val uid = call.currentUserId()
             val sourceId = call.request.queryParameters["sourceId"]
             val url = call.request.queryParameters["url"]
             if (sourceId.isNullOrBlank() || url.isNullOrBlank()) {
                 return@delete call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "sourceId and url are required"))
             }
-            store.favoriteDelete(sourceId, url)
-            store.favoriteCategoriesSet(sourceId, url, emptyList())
+            store.favoriteDelete(uid, sourceId, url)
+            store.favoriteCategoriesSet(uid, sourceId, url, emptyList())
             call.respond(FavoriteResultDto(true))
         }
 
         post("/api/v1/favorites/categories") {
+            val uid = call.currentUserId()
             val req = runCatching { call.receive<FavCategoriesReqDto>() }.getOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "invalid body"))
             if (req.sourceId.isBlank() || req.url.isBlank()) {
                 return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "sourceId and url are required"))
             }
-            store.favoriteCategoriesSet(req.sourceId, req.url, req.categoryIds)
-            val fav = store.favoriteGet(req.sourceId, req.url)
-            call.respond(FavoriteResultDto(true, favorite = fav?.toDto(req.categoryIds)))
+            store.favoriteCategoriesSet(uid, req.sourceId, req.url, req.categoryIds)
+            val fav = store.favoriteGet(uid, req.sourceId, req.url)
+            val cats = store.favoriteCategoriesMap(uid)[req.sourceId to req.url] ?: emptyList()
+            call.respond(FavoriteResultDto(true, favorite = fav?.toDto(cats)))
         }
 
         get("/api/v1/categories") {
-            val all = store.categoriesAll().map { it.toDto() }
+            val uid = call.currentUserId()
+            val all = store.categoriesAll(uid).map { it.toDto() }
             call.respond(
                 CategoriesRespDto(
                     anime = all.filter { it.type == "anime" },
@@ -171,16 +179,18 @@ fun Application.registerFavoritesApi() {
         }
 
         post("/api/v1/categories") {
+            val uid = call.currentUserId()
             val req = runCatching { call.receive<CategoryReqDto>() }.getOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, CategoryResultDto(false, error = "invalid body"))
             if (req.name.isBlank()) {
                 return@post call.respond(HttpStatusCode.BadRequest, CategoryResultDto(false, error = "name is required"))
             }
-            val created = store.categoryCreate(req.type, req.name)
+            val created = store.categoryCreate(uid, req.type, req.name)
             call.respond(CategoryResultDto(true, category = created.toDto()))
         }
 
         put("/api/v1/categories/{id}") {
+            val uid = call.currentUserId()
             val id = call.parameters["id"]?.toLongOrNull()
                 ?: return@put call.respond(HttpStatusCode.BadRequest, CategoryResultDto(false, error = "invalid id"))
             val req = runCatching { call.receive<CategoryRenameDto>() }.getOrNull()
@@ -188,47 +198,53 @@ fun Application.registerFavoritesApi() {
             if (req.name.isBlank()) {
                 return@put call.respond(HttpStatusCode.BadRequest, CategoryResultDto(false, error = "name is required"))
             }
-            val ok = store.categoryRename(id, req.name)
+            val ok = store.categoryRename(uid, id, req.name)
             call.respond(CategoryResultDto(ok))
         }
 
         delete("/api/v1/categories/{id}") {
+            val uid = call.currentUserId()
             val id = call.parameters["id"]?.toLongOrNull()
                 ?: return@delete call.respond(HttpStatusCode.BadRequest, CategoryResultDto(false, error = "invalid id"))
-            store.categoryDelete(id)
+            store.categoryDelete(uid, id)
             call.respond(CategoryResultDto(true))
         }
 
         post("/api/v1/favorites/progress") {
+            val uid = call.currentUserId()
             val req = runCatching { call.receive<ProgressReqDto>() }.getOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "invalid body"))
-            store.favoriteSetProgress(req.sourceId, req.url, req.lastReadUrl, req.lastReadName)
+            store.favoriteSetProgress(uid, req.sourceId, req.url, req.lastReadUrl, req.lastReadName)
             call.respond(FavoriteResultDto(true))
         }
 
         get("/api/v1/library") {
-            val catMap = store.libraryCategoriesMap()
-            call.respond(store.libraryAll().map { it.toDto(catMap[it.sourceId to it.url] ?: emptyList()) })
+            val uid = call.currentUserId()
+            val catMap = store.libraryCategoriesMap(uid)
+            call.respond(store.libraryAll(uid).map { it.toDto(catMap[it.sourceId to it.url] ?: emptyList()) })
         }
 
         get("/api/v1/library/check") {
+            val uid = call.currentUserId()
             val sourceId = call.request.queryParameters["sourceId"]
             val url = call.request.queryParameters["url"]
             if (sourceId.isNullOrBlank() || url.isNullOrBlank()) {
                 return@get call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "sourceId and url are required"))
             }
-            val item = store.libraryGet(sourceId, url)
-            val cats = if (item != null) store.libraryCategoriesMap()[sourceId to url] ?: emptyList() else emptyList()
+            val item = store.libraryGet(uid, sourceId, url)
+            val cats = if (item != null) store.libraryCategoriesMap(uid)[sourceId to url] ?: emptyList() else emptyList()
             call.respond(FavoriteResultDto(ok = item != null, favorite = item?.toDto(cats)))
         }
 
         post("/api/v1/library") {
+            val uid = call.currentUserId()
             val req = runCatching { call.receive<FavoriteReqDto>() }.getOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "invalid body"))
             if (req.sourceId.isBlank() || req.url.isBlank()) {
                 return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "sourceId and url are required"))
             }
             store.libraryUpsert(
+                uid,
                 Favorite(
                     sourceId = req.sourceId,
                     url = req.url,
@@ -238,37 +254,41 @@ fun Application.registerFavoritesApi() {
                     addedAt = System.currentTimeMillis(),
                 ),
             )
-            store.libraryCategoriesSet(req.sourceId, req.url, req.categoryIds)
-            val cats = store.libraryCategoriesMap()[req.sourceId to req.url] ?: emptyList()
-            call.respond(FavoriteResultDto(true, favorite = store.libraryGet(req.sourceId, req.url)?.toDto(cats)))
+            store.libraryCategoriesSet(uid, req.sourceId, req.url, req.categoryIds)
+            val cats = store.libraryCategoriesMap(uid)[req.sourceId to req.url] ?: emptyList()
+            call.respond(FavoriteResultDto(true, favorite = store.libraryGet(uid, req.sourceId, req.url)?.toDto(cats)))
         }
 
         delete("/api/v1/library") {
+            val uid = call.currentUserId()
             val sourceId = call.request.queryParameters["sourceId"]
             val url = call.request.queryParameters["url"]
             if (sourceId.isNullOrBlank() || url.isNullOrBlank()) {
                 return@delete call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "sourceId and url are required"))
             }
-            store.libraryDelete(sourceId, url)
-            store.libraryCategoriesSet(sourceId, url, emptyList())
+            store.libraryDelete(uid, sourceId, url)
+            store.libraryCategoriesSet(uid, sourceId, url, emptyList())
             call.respond(FavoriteResultDto(true))
         }
 
         post("/api/v1/library/categories") {
+            val uid = call.currentUserId()
             val req = runCatching { call.receive<FavCategoriesReqDto>() }.getOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "invalid body"))
             if (req.sourceId.isBlank() || req.url.isBlank()) {
                 return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "sourceId and url are required"))
             }
-            store.libraryCategoriesSet(req.sourceId, req.url, req.categoryIds)
-            val item = store.libraryGet(req.sourceId, req.url)
-            call.respond(FavoriteResultDto(true, favorite = item?.toDto(req.categoryIds)))
+            store.libraryCategoriesSet(uid, req.sourceId, req.url, req.categoryIds)
+            val item = store.libraryGet(uid, req.sourceId, req.url)
+            val cats = store.libraryCategoriesMap(uid)[req.sourceId to req.url] ?: emptyList()
+            call.respond(FavoriteResultDto(true, favorite = item?.toDto(cats)))
         }
 
         post("/api/v1/library/progress") {
+            val uid = call.currentUserId()
             val req = runCatching { call.receive<ProgressReqDto>() }.getOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest, FavoriteResultDto(false, "invalid body"))
-            store.librarySetProgress(req.sourceId, req.url, req.lastReadUrl, req.lastReadName)
+            store.librarySetProgress(uid, req.sourceId, req.url, req.lastReadUrl, req.lastReadName)
             call.respond(FavoriteResultDto(true))
         }
     }

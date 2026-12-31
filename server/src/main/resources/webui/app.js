@@ -83,6 +83,30 @@ function setLang(lang) {
   location.reload();
 }
 
+function activeUserPrefix() {
+  const uid = state.auth && state.auth.userId ? state.auth.userId : 1;
+  return `miwayomi.u${uid}.`;
+}
+
+function userGet(key) {
+  const uk = activeUserPrefix() + key;
+  const val = localStorage.getItem(uk);
+  if (val !== null) return val;
+  const uid = state.auth && state.auth.userId ? state.auth.userId : 1;
+  if (uid === 1) return localStorage.getItem("miwayomi." + key);
+  return null;
+}
+
+function userSet(key, val) {
+  localStorage.setItem(activeUserPrefix() + key, val);
+}
+
+function userDel(key) {
+  localStorage.removeItem(activeUserPrefix() + key);
+  const uid = state.auth && state.auth.userId ? state.auth.userId : 1;
+  if (uid === 1) localStorage.removeItem("miwayomi." + key);
+}
+
 async function getJSON(url) {
   const res = await fetch(url);
   if (res.status === 401) {
@@ -94,6 +118,9 @@ async function getJSON(url) {
   try { body = await res.json(); } catch (e) { }
   if (body && body.challengeUrl) {
     throw new Error(t("cf.challengeError"));
+  }
+  if (body && body.error) {
+    throw new Error(`HTTP ${res.status}: ${body.error}`);
   }
   throw new Error(`HTTP ${res.status}`);
 }
@@ -360,12 +387,12 @@ async function showCategory(type, cat) {
   }
 }
 
-const BROWSE_LANGS_KEY = "miwayomi.browseLangs";
+const BROWSE_LANGS_KEY = "browseLangs";
 let browseTab = "all";
 
 function loadBrowseLangs() {
   try {
-    const raw = localStorage.getItem(BROWSE_LANGS_KEY);
+    const raw = userGet(BROWSE_LANGS_KEY);
     if (raw !== null) {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) return new Set(arr.map((x) => String(x).toLowerCase()));
@@ -375,7 +402,7 @@ function loadBrowseLangs() {
 }
 
 function saveBrowseLangs(set) {
-  try { localStorage.setItem(BROWSE_LANGS_KEY, JSON.stringify([...set])); } catch (_) { }
+  try { userSet(BROWSE_LANGS_KEY, JSON.stringify([...set])); } catch (_) { }
 }
 
 function langSortCmp(a, b) {
@@ -406,7 +433,7 @@ function renderBrowseScreen() {
   if (!main) return;
   const curSearch = $("#browseSearch")?.value || "";
   main.innerHTML = `
-    <div class="ext-page" style="max-width:1100px">
+    <div class="ext-page" style="max-width:900px">
       <div class="ext-head">
         <h2>${escapeHtml(t("browse.title"))}</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -480,14 +507,21 @@ function renderBrowseSourcesModalList() {
     const items = byLang[code]
       .slice()
       .sort((a, b) => (a.name || "").localeCompare(b.name || ""))
-      .map((s) => `
+      .map((s) => {
+        const iconUrl = s.pkg ? `/api/v1/extensions/icon?pkg=${encodeURIComponent(s.pkg)}` : "";
+        const init = escapeHtml((s.name || "?").charAt(0).toUpperCase());
+        const ico = iconUrl
+          ? `<span class="src-pick-ico has-img"><img src="${escapeHtml(iconUrl)}" alt="" loading="lazy" data-init="${init}" data-bg="${phColor(s.name || "?")}" onerror="this.parentElement.classList.remove('has-img');this.parentElement.style.background=this.dataset.bg;this.parentElement.textContent=this.dataset.init"></span>`
+          : `<span class="src-pick-ico" style="background:${phColor(s.name || "?")}">${init}</span>`;
+        return `
         <label class="src-pick-row">
           <span class="src-pick-left">
-            <span class="src-pick-ico" style="background:${phColor(s.name || "?")}">${escapeHtml((s.name || "?").charAt(0).toUpperCase())}</span>
+            ${ico}
             <span>${escapeHtml(s.name)}${browseTab === "all" ? ` <span class="badge ${escapeHtml(s.type)}" style="margin-left:6px">${escapeHtml(s.type)}</span>` : ""}</span>
           </span>
           <input type="checkbox" ${s.enabled !== false ? "checked" : ""} onchange="toggleBrowseSourceItem('${escapeHtml(s.type)}','${escapeHtml(s.id)}',this.checked)">
-        </label>`).join("");
+        </label>`;
+      }).join("");
     return `
       <div class="src-lang-head">
         <span>${escapeHtml(langSectionTitle(code))}</span>
@@ -545,11 +579,15 @@ function renderBrowseList() {
     }
     const langOrder = Object.keys(byLang).sort(langSortCmp);
     for (const code of langOrder) {
-      const groupCards = byLang[code].map((s) => sourceCard(s)).join("");
+      const groupRows = byLang[code]
+        .slice()
+        .sort((a, b) => (a.name || "").localeCompare(b.name || ""))
+        .map((s) => browseSourceRow(s))
+        .join("");
       const title = browseTab === "all"
         ? `${t("nav." + type)} · ${langSectionTitle(code)}`
         : langSectionTitle(code);
-      sections.push(rowWrap(title, groupCards));
+      sections.push(`<div class="row"><div class="row-title">${escapeHtml(title)}</div><div class="browse-list">${groupRows}</div></div>`);
     }
   }
   box.innerHTML = sections.length
@@ -561,13 +599,23 @@ function rowWrap(title, cards) {
   return `<div class="row"><div class="row-title">${escapeHtml(title)}</div><div class="row-scroll">${cards}</div></div>`;
 }
 
-function sourceCard(s) {
-  const initials = (s.name || "?").charAt(0).toUpperCase();
+function browseSourceRow(s) {
+  const iconUrl = s.pkg ? `/api/v1/extensions/icon?pkg=${encodeURIComponent(s.pkg)}` : "";
+  const langLabel = s.lang ? formatLangName(s.lang) : "";
+  const badge = `<span class="badge ${escapeHtml(s.type)}">${escapeHtml(s.type)}</span>`;
   return `
-    <div class="card" onclick="openSourceFromCard('${s.type}','${s.id}')">
-      <div class="card-img-placeholder" style="background:linear-gradient(160deg, ${phColor(s.name)}, #1d1d26)">${escapeHtml(initials)}</div>
-      <div class="card-title">${escapeHtml(s.name)}</div>
-      <div class="card-sub">${escapeHtml((s.lang || "").toUpperCase())} · ${escapeHtml(s.type)}</div>
+    <div class="ext-row browse-row" onclick="openSourceFromCard('${escapeHtml(s.type)}','${escapeHtml(s.id)}')">
+      <div class="ext-row-left">
+        ${extIconHtml(s.name, iconUrl)}
+        <div class="repo-info">
+          <strong>${escapeHtml(s.name)}</strong>
+          <div class="ext-row-meta">
+            ${langLabel ? `<span>${escapeHtml(langLabel)}</span>` : ""}
+            ${badge}
+          </div>
+        </div>
+      </div>
+      <span class="browse-chevron" aria-hidden="true">›</span>
     </div>`;
 }
 
@@ -1151,10 +1199,10 @@ async function openChapter(encUrl, name) {
 /* ---------------- Player helpers / order / watch ---------------- */
 
 function episodeOrder() {
-  return localStorage.getItem("miwayomi.episodeOrder") || "newest";
+  return userGet("episodeOrder") || "newest";
 }
 function setEpisodeOrder(o) {
-  localStorage.setItem("miwayomi.episodeOrder", o);
+  userSet("episodeOrder", o);
 }
 function sortEpisodes(list) {
   const arr = (list || []).slice();
@@ -1170,8 +1218,8 @@ function togglePlayerOrder() {
   setEpisodeOrder(episodeOrder() === "oldest" ? "newest" : "oldest");
   renderPlayerEpisodes(state.episodes || [], state.currentEncUrl);
 }
-function setAutoPlay(v) { localStorage.setItem("miwayomi.autoPlayNext", v ? "1" : "off"); }
-function setAutoSource(v) { localStorage.setItem("miwayomi.autoSource", v ? "1" : "off"); }
+function setAutoPlay(v) { userSet("autoPlayNext", v ? "1" : "off"); }
+function setAutoSource(v) { userSet("autoSource", v ? "1" : "off"); }
 
 function renderAnimeEpisodes(d, eps) {
   const list = sortEpisodes(eps || []);
@@ -1386,7 +1434,7 @@ function bindVideoEvents(video) {
   video.addEventListener("pause", () => saveWatchProgress(video.currentTime, video.duration));
   video.addEventListener("ended", async () => {
     await saveWatchProgress(video.duration || video.currentTime, video.duration || 0, true);
-    if (localStorage.getItem("miwayomi.autoPlayNext") !== "off") {
+    if (userGet("autoPlayNext") !== "off") {
       const nx = nextEpisode();
       if (nx) openEpisode(encodeURIComponent(nx.url), nx.name, true);
     }
@@ -1403,11 +1451,11 @@ function restartEpisode() {
 /* ---------------- AniList sync ---------------- */
 
 const ANILIST_API = "https://graphql.anilist.co/graphql";
-function anilistClientId() { return (localStorage.getItem("miwayomi.anilist.clientId") || "").trim(); }
-function anilistToken() { return localStorage.getItem("miwayomi.anilist.token") || ""; }
-function anilistSyncOn() { return localStorage.getItem("miwayomi.anilist.sync") !== "off"; }
-function anilistMediaCache() { try { return JSON.parse(localStorage.getItem("miwayomi.anilist.media") || "{}"); } catch (e) { return {}; } }
-function anilistSaveMediaCache(c) { try { localStorage.setItem("miwayomi.anilist.media", JSON.stringify(c)); } catch (e) { } }
+function anilistClientId() { return (userGet("anilist.clientId") || "").trim(); }
+function anilistToken() { return userGet("anilist.token") || ""; }
+function anilistSyncOn() { return userGet("anilist.sync") !== "off"; }
+function anilistMediaCache() { try { return JSON.parse(userGet("anilist.media") || "{}"); } catch (e) { return {}; } }
+function anilistSaveMediaCache(c) { try { userSet("anilist.media", JSON.stringify(c)); } catch (e) { } }
 
 async function anilistGraphql(query, vars) {
   const res = await fetch(ANILIST_API, {
@@ -1443,7 +1491,7 @@ async function syncToAniList(entry) {
       anilistSaveMediaCache(cache);
     }
     let synced = {};
-    try { synced = JSON.parse(localStorage.getItem("miwayomi.anilist.synced") || "{}"); } catch (e) { }
+    try { synced = JSON.parse(userGet("anilist.synced") || "{}"); } catch (e) { }
     if ((synced[mkey] || 0) >= entry.episodeNumber) return;
     const status = entry.completed ? "COMPLETED" : "CURRENT";
     await anilistGraphql(
@@ -1451,7 +1499,7 @@ async function syncToAniList(entry) {
       { id: mediaId, p: entry.episodeNumber, st: status },
     );
     synced[mkey] = entry.episodeNumber;
-    localStorage.setItem("miwayomi.anilist.synced", JSON.stringify(synced));
+    userSet("anilist.synced", JSON.stringify(synced));
   } catch (e) {
     console.log("[miwayomi] AniList sync failed: " + e.message);
   }
@@ -1466,9 +1514,9 @@ function connectAniList() {
 }
 
 function disconnectAniList() {
-  localStorage.removeItem("miwayomi.anilist.token");
-  localStorage.removeItem("miwayomi.anilist.media");
-  localStorage.removeItem("miwayomi.anilist.synced");
+  userDel("anilist.token");
+  userDel("anilist.media");
+  userDel("anilist.synced");
   refreshAniListUi();
   toast(t("anilist.disconnected"));
 }
@@ -1486,9 +1534,9 @@ async function refreshAniListUi() {
     : `<span class="anilist-off">${escapeHtml(t("anilist.tokenInvalid"))}</span>`;
 }
 
-function setAniListSync(v) { localStorage.setItem("miwayomi.anilist.sync", v ? "1" : "off"); }
+function setAniListSync(v) { userSet("anilist.sync", v ? "1" : "off"); }
 function setAniListClientId(v) {
-  localStorage.setItem("miwayomi.anilist.clientId", v);
+  userSet("anilist.clientId", v);
   refreshAniListUi();
 }
 
@@ -1498,7 +1546,7 @@ function handleAniListHash() {
   const params = new URLSearchParams(h.replace(/^#/, ""));
   const token = params.get("access_token");
   if (token) {
-    localStorage.setItem("miwayomi.anilist.token", token);
+    userSet("anilist.token", token);
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; }
     refreshAniListUi();
     toast(t("anilist.connected"));
@@ -1532,8 +1580,8 @@ async function openEpisode(encUrl, name, noPush) {
     state.currentEpNumber = curEp && curEp.episode_number != null ? curEp.episode_number : null;
     await loadWatchCache();
 
-    const autoNext = localStorage.getItem("miwayomi.autoPlayNext") !== "off";
-    const autoSrc = localStorage.getItem("miwayomi.autoSource") !== "off";
+    const autoNext = userGet("autoPlayNext") !== "off";
+    const autoSrc = userGet("autoSource") !== "off";
 
     main.innerHTML = `
       <div class="reader-top">
@@ -1709,24 +1757,18 @@ function openSettings() {
     <div class="settings-group">
       <h4>${escapeHtml(t("auth.title"))}</h4>
       <div class="setting-row">
-        <div class="st-lbl"><b>${escapeHtml(t("auth.signedInAs", state.auth.username || "admin"))}</b><span>${escapeHtml(state.auth.lockedByEnv ? t("auth.managedByEnv") : t("auth.sessionActive"))}</span></div>
-        <button class="btn-danger" onclick="logout()">${escapeHtml(t("auth.signOut"))}</button>
-      </div>
-      ${!state.auth.lockedByEnv ? `
-      <div class="setting-row" style="flex-wrap:wrap;gap:8px">
-        <div class="st-lbl"><b>${escapeHtml(t("auth.changePass"))}</b><span id="authPassMsg"></span></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <input id="curPassInput" type="password" placeholder="${escapeHtml(t("auth.currentPass"))}" style="max-width:140px">
-          <input id="newPassInput" type="password" placeholder="${escapeHtml(t("auth.newPass"))}" style="max-width:140px">
-          <button class="btn-primary" onclick="changePassword()">${escapeHtml(t("common.save"))}</button>
+        <div class="st-lbl">
+          <b>${escapeHtml(t("auth.signedInAs", state.auth.username || "admin"))} <span class="role-badge ${state.auth.role === "admin" ? "" : "user"}">${escapeHtml(state.auth.role === "admin" ? t("auth.roleAdmin") : t("auth.roleUser"))}</span></b>
+          <span>${escapeHtml(state.auth.role === "admin" ? t("auth.usersTitle") : (state.auth.lockedByEnv && state.auth.userId === 1 ? t("auth.managedByEnv") : t("auth.sessionActive")))}</span>
         </div>
-      </div>` : ""}
+        <button class="btn-primary" onclick="openAccountScreen(true)">${escapeHtml(state.auth.role === "admin" ? t("auth.manageUsers") : t("auth.manage"))}</button>
+      </div>
     </div>` : ""}
     <div class="settings-group">
       <h4>${escapeHtml(t("cat.title"))}</h4>
       <div class="setting-row">
         <div class="st-lbl"><b>${escapeHtml(t("cat.title"))}</b><span>${escapeHtml(t("nav.anime"))} · ${escapeHtml(t("nav.manga"))}</span></div>
-        <button class="btn-primary" onclick="closeModal();openCategoriesScreen()">${escapeHtml(t("cat.manage"))}</button>
+        <button class="btn-primary" onclick="openCategoriesScreen(null, true)">${escapeHtml(t("cat.manage"))}</button>
       </div>
     </div>
     <div class="settings-group">
@@ -1759,61 +1801,119 @@ function openSettings() {
   }).catch(() => { });
 }
 
+let accountModalFromSettings = false;
+function openAccountScreen(fromSettings) {
+  if (!state.auth || !state.auth.enabled) return;
+  if (typeof fromSettings === "boolean") accountModalFromSettings = fromSettings;
+  renderAccountScreen();
+  openModal();
+}
+
+function renderAccountScreen() {
+  const box = $("#modalBox");
+  if (!box || !state.auth) return;
+  const isAdmin = state.auth.role === "admin";
+  const canChangePass = !(state.auth.lockedByEnv && state.auth.userId === 1);
+  box.innerHTML = `
+    <div class="modal-subhead">
+      ${accountModalFromSettings ? `<button onclick="openSettings()">${escapeHtml(t("reader.back"))}</button>` : ""}
+      <h3>${escapeHtml(isAdmin ? t("auth.usersTitle") : t("auth.title"))}</h3>
+    </div>
+    <div class="settings-group">
+      <h4>${escapeHtml(t("auth.title"))}</h4>
+      <div class="setting-row">
+        <div class="st-lbl">
+          <b>${escapeHtml(t("auth.signedInAs", state.auth.username || "admin"))} <span class="role-badge ${isAdmin ? "" : "user"}">${escapeHtml(isAdmin ? t("auth.roleAdmin") : t("auth.roleUser"))}</span></b>
+          <span>${escapeHtml(!canChangePass ? t("auth.managedByEnv") : t("auth.sessionActive"))}</span>
+        </div>
+        <button class="btn-danger" onclick="logout()">${escapeHtml(t("auth.signOut"))}</button>
+      </div>
+      ${canChangePass ? `
+      <div class="setting-row" style="flex-wrap:wrap;gap:8px">
+        <div class="st-lbl"><b>${escapeHtml(t("auth.changePass"))}</b><span id="authPassMsg"></span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <input id="curPassInput" type="password" placeholder="${escapeHtml(t("auth.currentPass"))}" style="max-width:150px">
+          <input id="newPassInput" type="password" placeholder="${escapeHtml(t("auth.newPass"))}" style="max-width:150px">
+          <button class="btn-primary" onclick="changePassword()">${escapeHtml(t("common.save"))}</button>
+        </div>
+      </div>` : ""}
+    </div>
+    ${isAdmin ? `
+    <div class="settings-group">
+      <h4>${escapeHtml(t("auth.usersTitle"))}</h4>
+      <div class="setting-row">
+        <div class="st-lbl"><b>${escapeHtml(t("auth.allowSignup"))}</b><span>${escapeHtml(t("auth.allowSignupHint"))}</span></div>
+        <input type="checkbox" id="allowSignupCb" ${state.auth.allowSignup ? "checked" : ""} onchange="toggleAllowSignup(this.checked)">
+      </div>
+      <div class="setting-row" style="flex-wrap:wrap;gap:8px">
+        <div class="st-lbl"><b>${escapeHtml(t("auth.addUser"))}</b><span id="adminUserMsg"></span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <input id="newUsernameInput" type="text" placeholder="${escapeHtml(t("auth.usernamePh"))}" style="max-width:130px" onkeydown="if(event.key==='Enter')createUserAdmin()">
+          <input id="newUserPassInput" type="password" placeholder="${escapeHtml(t("auth.newPass"))}" style="max-width:130px" onkeydown="if(event.key==='Enter')createUserAdmin()">
+          <select id="newUserRoleSelect">
+            <option value="user">${escapeHtml(t("auth.roleUser"))}</option>
+            <option value="admin">${escapeHtml(t("auth.roleAdmin"))}</option>
+          </select>
+          <button class="btn-primary" onclick="createUserAdmin()">${escapeHtml(t("cat.add"))}</button>
+        </div>
+      </div>
+      <div id="usersList" class="user-list"></div>
+    </div>` : ""}
+    <div class="pref-actions">
+      <button class="btn-primary" onclick="closeModal()">${escapeHtml(t("common.close"))}</button>
+    </div>`;
+  if (isAdmin) loadAdminUsers();
+}
+
 let catTab = "anime";
-function openCategoriesScreen(tab) {
-  closeModal();
-  destroyActivePlayers();
+let catModalFromSettings = false;
+function openCategoriesScreen(tab, fromSettings) {
   if (tab === "anime" || tab === "manga") catTab = tab;
-  if (state.currentView !== "categories") {
-    const prevView = state.currentView;
-    navPush(() => {
-      if (prevView === "anime" || prevView === "manga") goBrowse(prevView);
-      else goHome();
-    });
-  }
-  state.currentView = "categories";
-  setNav("");
-  renderSources();
+  if (typeof fromSettings === "boolean") catModalFromSettings = fromSettings;
   renderCategoriesScreen();
+  openModal();
 }
 
 function renderCategoriesScreen() {
-  const main = $("#content");
-  if (!main) return;
+  const box = $("#modalBox");
+  if (!box) return;
   const cats = state.categories?.[catTab] || [];
   const rows = cats.length
     ? cats.map((c) => `
         <div class="ext-src-row">
           <strong>${escapeHtml(c.name)}</strong>
           <div class="ext-actions">
-            <button onclick="renameCategory(${c.id}, '${escapeHtml(c.name).replace(/'/g, "\\'")}')">${escapeHtml(t("cat.edit"))}</button>
-            <button class="ext-gear ext-del" title="${escapeHtml(t("cat.delete"))}" onclick="deleteCategory(${c.id}, '${escapeHtml(c.name).replace(/'/g, "\\'")}')">${TRASH_SVG}</button>
+            <button onclick="renameCategory(${c.id}, decodeURIComponent('${encodeURIComponent(c.name)}'))">${escapeHtml(t("cat.edit"))}</button>
+            <button class="ext-gear ext-del" title="${escapeHtml(t("cat.delete"))}" onclick="deleteCategory(${c.id}, decodeURIComponent('${encodeURIComponent(c.name)}'))">${TRASH_SVG}</button>
           </div>
         </div>`).join("")
     : `<div class="empty"><p>${escapeHtml(t("cat.empty"))}</p></div>`;
 
-  main.innerHTML = `
-    <div class="ext-page">
-      <div class="reader-top">
-        <button onclick="goBack()">${escapeHtml(t("reader.back"))}</button>
-        <h2 style="margin:0;font-size:18px">${escapeHtml(t("cat.title"))}</h2>
-      </div>
-      <div class="ext-subtabs">
-        <button class="ext-subtab ${catTab === "anime" ? "active" : ""}" onclick="openCategoriesScreen('anime')">${escapeHtml(t("nav.anime"))}</button>
-        <button class="ext-subtab ${catTab === "manga" ? "active" : ""}" onclick="openCategoriesScreen('manga')">${escapeHtml(t("nav.manga"))}</button>
-      </div>
-      <div class="cat-mgr-add" style="margin-bottom:14px">
-        <input id="newCat_${catTab}" type="text" placeholder="${escapeHtml(t("cat.addPh"))}" onkeydown="if(event.key==='Enter')createCategory('${catTab}')">
-        <button class="btn-primary" onclick="createCategory('${catTab}')">${escapeHtml(t("cat.add"))}</button>
-      </div>
-      ${rows}
+  box.innerHTML = `
+    <div class="modal-subhead">
+      ${catModalFromSettings ? `<button onclick="openSettings()">${escapeHtml(t("reader.back"))}</button>` : ""}
+      <h3>${escapeHtml(t("cat.title"))}</h3>
+    </div>
+    <div class="ext-subtabs">
+      <button class="ext-subtab ${catTab === "anime" ? "active" : ""}" onclick="openCategoriesScreen('anime')">${escapeHtml(t("nav.anime"))}</button>
+      <button class="ext-subtab ${catTab === "manga" ? "active" : ""}" onclick="openCategoriesScreen('manga')">${escapeHtml(t("nav.manga"))}</button>
+    </div>
+    <div class="cat-mgr-add" style="margin-bottom:14px">
+      <input id="newCat_${catTab}" type="text" placeholder="${escapeHtml(t("cat.addPh"))}" onkeydown="if(event.key==='Enter')createCategory('${catTab}')">
+      <button class="btn-primary" onclick="createCategory('${catTab}')">${escapeHtml(t("cat.add"))}</button>
+    </div>
+    <div class="src-modal-list" style="margin:8px 0 0">${rows}</div>
+    <div class="pref-actions">
+      <button class="btn-primary" onclick="closeModal()">${escapeHtml(t("common.close"))}</button>
     </div>`;
 }
 
 async function refreshCategoryViews() {
   await loadCategories();
-  if (state.currentView === "categories") renderCategoriesScreen();
-  else if (state.currentView === "home") renderHome();
+  renderSources();
+  const modalOpen = !$("#modal")?.classList.contains("hidden");
+  if (modalOpen && $("#newCat_anime, #newCat_manga")) renderCategoriesScreen();
+  if (state.currentView === "home") renderHome();
   else if (state.currentView === "anime" || state.currentView === "manga") renderTypeLibrary(state.currentView);
 }
 
@@ -1862,9 +1962,10 @@ async function openSourcePrefs() {
   return openSourcePrefsFor(state.activeSource);
 }
 
-async function openSourcePrefsFor(s) {
+async function openSourcePrefsFor(s, returnTo) {
   if (!s) return;
   state.editingPrefSource = s;
+  state.prefReturnFn = typeof returnTo === "function" ? returnTo : null;
   const box = $("#modalBox");
   box.innerHTML = `<div class="loading">${escapeHtml(t("prefs.loading"))}</div>`;
   openModal();
@@ -1874,6 +1975,14 @@ async function openSourcePrefsFor(s) {
   } catch (e) {
     box.innerHTML = `<div class="error">${escapeHtml(t("common.error", e.message))}</div>`;
   }
+}
+
+function returnFromSourcePrefs() {
+  const fn = state.prefReturnFn;
+  state.editingPrefSource = null;
+  state.prefReturnFn = null;
+  if (typeof fn === "function") fn();
+  else closeModal();
 }
 
 function resolvePrefSummary(p) {
@@ -1887,14 +1996,20 @@ function resolvePrefSummary(p) {
 }
 
 function renderPrefs(s, d) {
+  const hasBack = typeof state.prefReturnFn === "function";
+  const head = hasBack
+    ? `<div class="modal-subhead"><button onclick="returnFromSourcePrefs()">${escapeHtml(t("reader.back"))}</button><h3>${escapeHtml(t("prefs.title", s.name))}</h3></div>`
+    : `<h3 style="margin-top:0">${escapeHtml(t("prefs.title", s.name))}</h3>`;
+  const closeAct = hasBack ? "returnFromSourcePrefs()" : "closeModal()";
+  const closeLbl = hasBack ? t("common.cancel") : t("common.close");
   if (!d.configurable) {
-    return `<h3 style="margin-top:0">${escapeHtml(t("prefs.title", s.name))}</h3><p class="cf-help">${escapeHtml(t("prefs.notConfigurable"))}</p><button class="btn-primary" onclick="closeModal()">${escapeHtml(t("common.close"))}</button>`;
+    return `${head}<p class="cf-help">${escapeHtml(t("prefs.notConfigurable"))}</p><div class="pref-actions"><button class="btn-primary" onclick="${closeAct}">${escapeHtml(t("common.close"))}</button></div>`;
   }
   if (d.error) {
-    return `<h3 style="margin-top:0">${escapeHtml(t("prefs.title", s.name))}</h3><p class="error">${escapeHtml(d.error)}</p><button class="btn-primary" onclick="closeModal()">${escapeHtml(t("common.close"))}</button>`;
+    return `${head}<p class="error">${escapeHtml(d.error)}</p><div class="pref-actions"><button class="btn-primary" onclick="${closeAct}">${escapeHtml(t("common.close"))}</button></div>`;
   }
   if (!d.prefs || !d.prefs.length) {
-    return `<h3 style="margin-top:0">${escapeHtml(t("prefs.title", s.name))}</h3><p class="cf-help">${escapeHtml(t("prefs.none"))}</p><button class="btn-primary" onclick="closeModal()">${escapeHtml(t("common.close"))}</button>`;
+    return `${head}<p class="cf-help">${escapeHtml(t("prefs.none"))}</p><div class="pref-actions"><button class="btn-primary" onclick="${closeAct}">${escapeHtml(t("common.close"))}</button></div>`;
   }
   const rows = d.prefs.map((p) => {
     const key = escapeHtml(p.key || "");
@@ -1921,11 +2036,11 @@ function renderPrefs(s, d) {
       default: return "";
     }
   }).join("");
-  return `<h3 style="margin-top:0">${escapeHtml(t("prefs.title", s.name))}</h3>
+  return `${head}
     <div class="prefs">${rows}</div>
     <div class="pref-actions">
       <button class="btn-primary" onclick="saveSourcePrefs()">${escapeHtml(t("common.save"))}</button>
-      <button onclick="closeModal()">${escapeHtml(t("common.cancel"))}</button>
+      <button onclick="${closeAct}">${escapeHtml(closeLbl)}</button>
     </div>`;
 }
 
@@ -1953,8 +2068,7 @@ async function saveSourcePrefs() {
     });
     const data = await res.json().catch(() => ({}));
     if (data.ok) {
-      state.editingPrefSource = null;
-      closeModal();
+      returnFromSourcePrefs();
     } else {
       alert(t("prefs.saveError", data.error || t("common.unknown")));
     }
@@ -1987,6 +2101,12 @@ function extMonogram(name) {
   return clean.slice(0, 2).toUpperCase();
 }
 
+function extIconHtml(name, iconUrl) {
+  const mono = escapeHtml(extMonogram(name));
+  if (!iconUrl) return `<div class="ext-icon">${mono}</div>`;
+  return `<div class="ext-icon has-img"><img src="${escapeHtml(iconUrl)}" alt="" loading="lazy" data-mono="${mono}" onerror="this.parentElement.classList.remove('has-img');this.parentElement.textContent=this.dataset.mono"></div>`;
+}
+
 // Repository URLs are persisted server-side (SQLite) so the user doesn't have
 // to re-enter them, and no repository is loaded by default.
 async function loadRepos() {
@@ -2011,20 +2131,20 @@ function shortRepo(url) {
 }
 
 async function openExtensions(tab) {
-  closeModal();
-  destroyActivePlayers();
   if (typeof tab === "string") extTab = tab;
-  state.currentView = "extensions";
-  setNav("extensions");
-  $("#content").innerHTML = `
-    <div class="ext-page">
-      <div class="ext-head"><h2>${escapeHtml(t("ext.title"))}</h2></div>
-      <div class="ext-subtabs">
-        <button class="ext-subtab ${extTab === "installed" ? "active" : ""}" onclick="openExtensions('installed')">${escapeHtml(t("ext.tabInstalled"))}</button>
-        <button class="ext-subtab ${extTab === "repos" ? "active" : ""}" onclick="openExtensions('repos')">${escapeHtml(t("ext.tabRepos"))}</button>
-      </div>
-      <div id="extBody"><div class="loading">${escapeHtml(t("ext.loading"))}</div></div>
+  const box = $("#modalBox");
+  if (!box) return;
+  box.innerHTML = `
+    <h3>${escapeHtml(t("ext.title"))}</h3>
+    <div class="ext-subtabs">
+      <button class="ext-subtab ${extTab === "installed" ? "active" : ""}" onclick="openExtensions('installed')">${escapeHtml(t("ext.tabInstalled"))}</button>
+      <button class="ext-subtab ${extTab === "repos" ? "active" : ""}" onclick="openExtensions('repos')">${escapeHtml(t("ext.tabRepos"))}</button>
+    </div>
+    <div id="extBody"><div class="loading">${escapeHtml(t("ext.loading"))}</div></div>
+    <div class="pref-actions">
+      <button class="btn-primary" onclick="closeModal()">${escapeHtml(t("common.close"))}</button>
     </div>`;
+  openModal();
   if (extTab === "installed") await renderInstalledTab();
   else await renderReposTab();
 }
@@ -2039,7 +2159,7 @@ async function renderInstalledTab() {
       <div class="repo-filters">
         <input id="instSearch" type="text" placeholder="${escapeHtml(t("ext.searchInstalledPh"))}" oninput="filterInstalled()" class="repo-search">
       </div>
-      <div id="instList" style="margin-top:12px"></div>`;
+      <div id="instList" class="ext-modal-list" style="margin-top:12px"></div>`;
     filterInstalled();
   } catch (e) {
     body.innerHTML = `<div class="error">${escapeHtml(t("common.error", e.message))}</div>`;
@@ -2062,7 +2182,7 @@ function filterInstalled() {
   list.innerHTML = rows.map(({ e, idx }) => {
     const cfg = (e.sources || []).filter((s) => s.configurable && s.id);
     const gearBtn = cfg.length === 1
-      ? `<button class="ext-gear" title="${escapeHtml(t("ext.sourceSettings"))}" onclick="event.stopPropagation();openExtSourcePref(${idx}, '${escapeHtml(cfg[0].id)}')">⚙</button>`
+      ? `<button class="ext-gear" title="${escapeHtml(t("ext.sourceSettings"))}" onclick="event.stopPropagation();openExtSourcePref(${idx}, '${escapeHtml(cfg[0].id)}', false)">⚙</button>`
       : (cfg.length > 1
         ? `<button class="ext-gear" title="${escapeHtml(t("ext.sourceSettings"))}" onclick="event.stopPropagation();openExtensionInfo(${idx})">⚙</button>`
         : "");
@@ -2071,7 +2191,7 @@ function filterInstalled() {
     return `
       <div class="ext-row" onclick="openExtensionInfo(${idx})">
         <div class="ext-row-left">
-          <div class="ext-icon">${escapeHtml(extMonogram(e.name))}</div>
+          ${extIconHtml(e.name, e.icon)}
           <div class="repo-info">
             <strong>${escapeHtml(e.name)}</strong>
             <div class="ext-row-meta">
@@ -2085,13 +2205,16 @@ function filterInstalled() {
   }).join("");
 }
 
-function openExtSourcePref(extIdx, sourceId) {
+function openExtSourcePref(extIdx, sourceId, fromInfo) {
   const ext = installedExts[extIdx];
   const src = ext && (ext.sources || []).find((s) => String(s.id) === String(sourceId));
   const label = src
     ? `${src.name}${src.lang ? ` (${src.lang.toUpperCase()})` : ""}`
     : (ext ? ext.name : String(sourceId));
-  openSourcePrefsFor({ id: sourceId, name: label });
+  openSourcePrefsFor({ id: sourceId, name: label }, () => {
+    if (fromInfo) openExtensionInfo(extIdx);
+    else openExtensions("installed");
+  });
 }
 
 async function toggleExtSource(extIdx, sourceId, enabled) {
@@ -2105,7 +2228,10 @@ async function toggleExtSource(extIdx, sourceId, enabled) {
       body: JSON.stringify({ sourceId: String(sourceId), enabled: Boolean(enabled) }),
     });
     const d = await res.json().catch(() => ({}));
-    if (d.ok) await loadSources();
+    if (d.ok) {
+      await loadSources();
+      if (state.currentView === "browse") renderBrowseList();
+    }
   } catch (e) {
     alert(t("common.error", e.message));
   }
@@ -2125,7 +2251,10 @@ async function batchToggleExtSources(extIdx, enabled) {
       body: JSON.stringify({ sourceIds: ids, enabled: Boolean(enabled) }),
     });
     const d = await res.json().catch(() => ({}));
-    if (d.ok) await loadSources();
+    if (d.ok) {
+      await loadSources();
+      if (state.currentView === "browse") renderBrowseList();
+    }
   } catch (e) {
     alert(t("common.error", e.message));
   }
@@ -2144,9 +2273,8 @@ async function openExtensionInfo(idxOrPkg) {
   const e = installedExts[idx];
   if (!e) { openExtensions("installed"); return; }
 
-  navPush(() => openExtensions("installed"));
-  state.currentView = "extensionInfo";
-  setNav("extensions");
+  const box = $("#modalBox");
+  if (!box) return;
 
   const srcArr = e.sources || [];
   const batchBtns = srcArr.length > 1
@@ -2160,11 +2288,11 @@ async function openExtensionInfo(idxOrPkg) {
         <div class="list-title">${escapeHtml(t("ext.sourcesTitle"))}</div>
         ${batchBtns}
       </div>
-      <div id="extSrcList">` +
+      <div id="extSrcList" class="ext-modal-list">` +
       srcArr.map((s) => {
         const langLabel = s.lang ? formatLangName(s.lang) : "";
         const gear = s.configurable && s.id
-          ? `<button class="ext-gear" title="${escapeHtml(t("ext.sourceSettings"))}" onclick="openExtSourcePref(${idx}, '${escapeHtml(s.id)}')">⚙</button>`
+          ? `<button class="ext-gear" title="${escapeHtml(t("ext.sourceSettings"))}" onclick="openExtSourcePref(${idx}, '${escapeHtml(s.id)}', true)">⚙</button>`
           : "";
         const toggle = s.id
           ? `<label class="ext-check" title="${escapeHtml(t("ext.sourceToggle"))}"><input type="checkbox" ${s.enabled !== false ? "checked" : ""} onchange="toggleExtSource(${idx}, '${escapeHtml(s.id)}', this.checked)"></label>`
@@ -2181,38 +2309,40 @@ async function openExtensionInfo(idxOrPkg) {
       }).join("") + `</div>`
     : "";
 
-  $("#content").innerHTML = `
-    <div class="ext-page">
-      <div class="reader-top">
-        <button onclick="goBack()">${escapeHtml(t("reader.back"))}</button>
-        <h2 style="margin:0;font-size:18px">${escapeHtml(t("ext.infoTitle"))}</h2>
-      </div>
-      <div class="ext-info-card">
-        <div class="ext-info-top">
-          <div class="ext-icon">${escapeHtml(extMonogram(e.name))}</div>
-          <div>
-            <div class="ext-info-title">${escapeHtml(e.name)}</div>
-            <div class="ext-info-pkg">${escapeHtml(e.pkg)}</div>
-          </div>
+  box.innerHTML = `
+    <div class="modal-subhead">
+      <button onclick="openExtensions('installed')">${escapeHtml(t("reader.back"))}</button>
+      <h3>${escapeHtml(t("ext.infoTitle"))}</h3>
+    </div>
+    <div class="ext-info-card">
+      <div class="ext-info-top">
+        ${extIconHtml(e.name, e.icon)}
+        <div>
+          <div class="ext-info-title">${escapeHtml(e.name)}</div>
+          <div class="ext-info-pkg">${escapeHtml(e.pkg)}</div>
         </div>
-        <div class="ext-stats">
-          <div>
-            <div class="ext-stat-val">${escapeHtml(e.version || "—")}</div>
-            <div class="ext-stat-lbl">${escapeHtml(t("ext.version"))}</div>
-          </div>
-          <div>
-            <div class="ext-stat-val">${escapeHtml(formatLangName(e.lang))}</div>
-            <div class="ext-stat-lbl">${escapeHtml(t("ext.language"))}</div>
-          </div>
-          <div>
-            <div class="ext-stat-val ${e.nsfw ? "ext-nsfw" : ""}">${escapeHtml(e.nsfw ? t("ext.age18") : t("ext.ageAll"))}</div>
-            <div class="ext-stat-lbl">${escapeHtml(t("ext.ageRating"))}</div>
-          </div>
-        </div>
-        <button class="btn-danger" style="width:100%" onclick="uninstallExt('${escapeHtml(e.pkg).replace(/'/g, "\\'")}', this, true)">${escapeHtml(t("ext.uninstall"))}</button>
       </div>
-      ${sourcesHtml}
+      <div class="ext-stats">
+        <div>
+          <div class="ext-stat-val">${escapeHtml(e.version || "—")}</div>
+          <div class="ext-stat-lbl">${escapeHtml(t("ext.version"))}</div>
+        </div>
+        <div>
+          <div class="ext-stat-val">${escapeHtml(formatLangName(e.lang))}</div>
+          <div class="ext-stat-lbl">${escapeHtml(t("ext.language"))}</div>
+        </div>
+        <div>
+          <div class="ext-stat-val ${e.nsfw ? "ext-nsfw" : ""}">${escapeHtml(e.nsfw ? t("ext.age18") : t("ext.ageAll"))}</div>
+          <div class="ext-stat-lbl">${escapeHtml(t("ext.ageRating"))}</div>
+        </div>
+      </div>
+      <button class="btn-danger" style="width:100%" onclick="uninstallExt('${escapeHtml(e.pkg).replace(/'/g, "\\'")}', this, true)">${escapeHtml(t("ext.uninstall"))}</button>
+    </div>
+    ${sourcesHtml}
+    <div class="pref-actions">
+      <button class="btn-primary" onclick="closeModal()">${escapeHtml(t("common.close"))}</button>
     </div>`;
+  openModal();
 }
 
 async function renderReposTab() {
@@ -2330,16 +2460,30 @@ function renderRepo(entries, q, lang) {
   if (langOrder.length === 0) { list.innerHTML = `<div class="empty">${escapeHtml(t("common.noResults"))}</div>`; return; }
   list.innerHTML = langOrder.map((lang) => `
     <div class="group-title">${escapeHtml(lang)} (${byLang[lang].length})</div>
-    ${byLang[lang].map((e) => `
+    ${byLang[lang].map((e) => {
+      const ver = e.hasUpdate && e.installedVersion
+        ? `${e.installedVersion} → ${e.version || ""}`
+        : (e.version || "");
+      const safeApk = escapeHtml(e.apk).replace(/'/g, "\\'");
+      const safeJar = escapeHtml(e.jar || "").replace(/'/g, "\\'");
+      const safePkg = escapeHtml(e.pkg).replace(/'/g, "\\'");
+      return `
       <div class="repo-item">
-        <div class="repo-info">
-          <strong>${escapeHtml(e.name)}</strong> ${e.nsfw ? '<span class="badge nsfw">NSFW</span>' : ""}
-          <div class="repo-meta">${escapeHtml(e.version || "")}${summarizeSources(e.sources)}<br>${escapeHtml(e.pkg)}</div>
+        <div class="ext-row-left">
+          ${extIconHtml(e.name, e.icon)}
+          <div class="repo-info">
+            <strong>${escapeHtml(e.name)}</strong> ${e.nsfw ? '<span class="badge nsfw">NSFW</span>' : ""}
+            <div class="repo-meta">${escapeHtml(ver)}${summarizeSources(e.sources)}<br>${escapeHtml(e.pkg)}</div>
+          </div>
         </div>
         ${e.installed
-          ? `<span class="repo-actions"><button class="btn-primary" disabled>${escapeHtml(t("ext.installed"))}</button><button class="btn-danger" onclick="uninstallExt('${escapeHtml(e.pkg).replace(/'/g, "\\'")}', this)">${escapeHtml(t("ext.uninstall"))}</button></span>`
-          : `<button class="btn-primary" onclick="installExt('${escapeHtml(e.apk).replace(/'/g, "\\'")}', this)">${escapeHtml(t("ext.install"))}</button>`}
-      </div>`).join("")}
+          ? `<span class="repo-actions">${e.hasUpdate
+              ? `<button class="btn-primary" onclick="installExt('${safeApk}', this, '${safeJar}')">${escapeHtml(t("ext.update"))}</button>`
+              : `<button class="btn-primary" disabled>${escapeHtml(t("ext.installed"))}</button>`
+            }<button class="btn-danger" onclick="uninstallExt('${safePkg}', this)">${escapeHtml(t("ext.uninstall"))}</button></span>`
+          : `<button class="btn-primary" onclick="installExt('${safeApk}', this, '${safeJar}')">${escapeHtml(t("ext.install"))}</button>`}
+      </div>`;
+    }).join("")}
   `).join("");
 }
 
@@ -2347,21 +2491,22 @@ function filterRepo() {
   renderRepo(window.__repo || [], $("#repoSearch")?.value || "", $("#repoLang")?.value || "");
 }
 
-async function installExt(apk, btn) {
+async function installExt(apk, btn, jar) {
   btn.disabled = true;
   btn.textContent = t("ext.installing");
   try {
     const res = await fetch(`${api}/extensions/install`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repoUrl: REPOS[activeRepo] || "", apk }),
+      body: JSON.stringify({ repoUrl: REPOS[activeRepo] || "", apk, jar: jar || "" }),
     });
     const data = await res.json().catch(() => ({}));
     if (data.ok) {
       btn.textContent = t("ext.installed");
       loadSources();
-      if (extTab === "repos") loadRepo();
+      if (extTab === "repos" && $("#modalBox #repoList")) loadRepo();
       if (state.currentView === "home") renderHome();
+      else if (state.currentView === "browse") renderBrowseList();
     } else {
       btn.textContent = "Error";
       btn.disabled = false;
@@ -2387,13 +2532,14 @@ async function uninstallExt(pkg, btn, fromInfo) {
     const data = await res.json().catch(() => ({}));
     if (data.ok) {
       loadSources();
-      if (fromInfo || state.currentView === "extensionInfo") {
+      if (fromInfo) {
         openExtensions("installed");
-      } else if (state.currentView === "extensions") {
+      } else if ($("#modalBox #extBody")) {
         if (extTab === "installed") renderInstalledTab();
         else loadRepo();
       }
       if (state.currentView === "home") renderHome();
+      else if (state.currentView === "browse") renderBrowseList();
     } else {
       btn.textContent = t("ext.uninstall");
       btn.disabled = false;
@@ -2429,7 +2575,11 @@ function globalSearchGo() {
 /* ---------------- Modal helpers ---------------- */
 
 function openModal() { $("#modal").classList.remove("hidden"); }
-function closeModal() { $("#modal").classList.add("hidden"); }
+function closeModal() {
+  state.prefReturnFn = null;
+  state.editingPrefSource = null;
+  $("#modal").classList.add("hidden");
+}
 
 /* ---------------- Update banner ---------------- */
 
@@ -2491,8 +2641,135 @@ async function changePassword() {
   }
 }
 
+async function loadAdminUsers() {
+  const wrap = $("#usersList");
+  if (!wrap) return;
+  try {
+    const d = await getJSON(`${api}/users`);
+    const cb = $("#allowSignupCb");
+    if (cb) cb.checked = !!d.allowSignup;
+    if (state.auth) state.auth.allowSignup = !!d.allowSignup;
+    wrap.innerHTML = (d.users || []).map((u) => {
+      const nextRole = u.role === "admin" ? "user" : "admin";
+      const roleLbl = u.role === "admin" ? t("auth.roleAdmin") : t("auth.roleUser");
+      return `
+        <div class="user-row">
+          <div class="user-row-info">
+            <b>${escapeHtml(u.username)}</b>
+            <span class="role-badge ${u.role === "admin" ? "" : "user"}">${escapeHtml(roleLbl)}</span>
+            ${u.isSelf ? `<span style="color:var(--muted);font-size:12px">(${escapeHtml(t("auth.you"))})</span>` : ""}
+          </div>
+          <div class="user-row-actions">
+            ${!u.isSelf ? `<button onclick="toggleUserRoleAdmin(${u.id}, '${nextRole}')">${escapeHtml(nextRole === "admin" ? t("auth.makeAdmin") : t("auth.makeUser"))}</button>` : ""}
+            <button onclick="resetUserPasswordAdmin(${u.id}, decodeURIComponent('${encodeURIComponent(u.username)}'))">${escapeHtml(t("auth.resetPass"))}</button>
+            ${!u.isSelf ? `<button class="btn-danger" onclick="deleteUserAdmin(${u.id}, decodeURIComponent('${encodeURIComponent(u.username)}'))">${escapeHtml(t("cat.delete"))}</button>` : ""}
+          </div>
+        </div>`;
+    }).join("");
+  } catch (e) {
+    wrap.innerHTML = `<div class="error">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function toggleAllowSignup(allow) {
+  const msg = $("#adminUserMsg");
+  try {
+    const res = await fetch(`${api}/auth/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allowSignup: !!allow }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      if (state.auth) state.auth.allowSignup = !!allow;
+    } else if (msg) {
+      msg.textContent = d.error || t("common.unknown");
+    }
+  } catch (e) {
+    if (msg) msg.textContent = e.message;
+  }
+}
+
+async function createUserAdmin() {
+  const uEl = $("#newUsernameInput");
+  const pEl = $("#newUserPassInput");
+  const rEl = $("#newUserRoleSelect");
+  const msg = $("#adminUserMsg");
+  const username = (uEl?.value || "").trim();
+  const password = pEl?.value || "";
+  const role = rEl?.value || "user";
+  if (!username || !password) { if (msg) msg.textContent = t("auth.fillBoth"); return; }
+  if (msg) msg.textContent = "";
+  try {
+    const res = await fetch(`${api}/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password, role }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      if (uEl) uEl.value = "";
+      if (pEl) pEl.value = "";
+      loadAdminUsers();
+    } else if (msg) {
+      msg.textContent = d.error || t("common.unknown");
+    }
+  } catch (e) {
+    if (msg) msg.textContent = e.message;
+  }
+}
+
+async function resetUserPasswordAdmin(id, username) {
+  const nw = prompt(t("auth.resetPassPrompt", username));
+  if (nw === null) return;
+  const msg = $("#adminUserMsg");
+  try {
+    const res = await fetch(`${api}/users/${id}/password`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ newPassword: nw }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      if (msg) msg.textContent = t("auth.passUpdated");
+    } else if (msg) {
+      msg.textContent = d.error || t("common.unknown");
+    }
+  } catch (e) {
+    if (msg) msg.textContent = e.message;
+  }
+}
+
+async function toggleUserRoleAdmin(id, role) {
+  const msg = $("#adminUserMsg");
+  try {
+    const res = await fetch(`${api}/users/${id}/role`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) loadAdminUsers();
+    else if (msg) msg.textContent = d.error || t("common.unknown");
+  } catch (e) {
+    if (msg) msg.textContent = e.message;
+  }
+}
+
+async function deleteUserAdmin(id, username) {
+  if (!confirm(t("auth.confirmDeleteUser", username))) return;
+  const msg = $("#adminUserMsg");
+  try {
+    const res = await fetch(`${api}/users/${id}`, { method: "DELETE" });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) loadAdminUsers();
+    else if (msg) msg.textContent = d.error || t("common.unknown");
+  } catch (e) {
+    if (msg) msg.textContent = e.message;
+  }
+}
+
 (async function boot() {
-  handleAniListHash();
   try {
     const a = await fetch(`${api}/auth/status`).then((r) => r.json());
     state.auth = a;
@@ -2500,9 +2777,15 @@ async function changePassword() {
       location.replace("/login.html");
       return;
     }
+    const ub = $("#userBadge");
+    if (ub && a && a.enabled && a.username) {
+      ub.textContent = a.username;
+      ub.style.display = "inline-block";
+    }
     const lb = $("#logoutBtn");
     if (lb && a && a.enabled) lb.style.display = "flex";
   } catch (e) { }
+  handleAniListHash();
   await loadI18n(currentLang());
   const sel = $("#langSelect");
   if (sel) sel.value = currentLang();

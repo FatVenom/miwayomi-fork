@@ -1,5 +1,6 @@
 package app.cash.quickjs
 
+import android.compat.GraalJsEngineHolder
 import org.graalvm.polyglot.Context as GraalContext
 
 class QuickJs private constructor(
@@ -40,6 +41,7 @@ class QuickJs private constructor(
         @JvmStatic
         fun create(): QuickJs {
             val ctx = GraalContext.newBuilder("js")
+                .engine(GraalJsEngineHolder.engine)
                 .allowAllAccess(true)
                 .allowExperimentalOptions(true)
                 .build()

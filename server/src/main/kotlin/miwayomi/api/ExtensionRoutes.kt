@@ -9,11 +9,14 @@ import eu.kanade.tachiyomi.network.SqliteStore
 import eu.kanade.tachiyomi.network.StoredExtension
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.MangaSource
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -23,11 +26,15 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import miwayomi.di.ConfigHolder
 import miwayomi.extension.ExtensionManager
+import miwayomi.extension.PackageTools
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Persists the currently loaded extensions in the SQLite registry and prunes
@@ -35,7 +42,7 @@ import java.io.File
  * list survives restarts even when the release ships empty (no bundled apk/jar).
  */
 fun syncExtensionRegistry(extensionManager: ExtensionManager) {
-    val store = SqliteStore(File(CompatRuntime.cacheDir, "miwayomi.db"))
+    val store = SqliteStore.shared(File(CompatRuntime.cacheDir, "miwayomi.db"))
     val now = System.currentTimeMillis()
     val loadedPkgs = extensionManager.loaded.map { it.meta.pkgName }.toSet()
     extensionManager.loaded.forEach { ext ->
@@ -57,7 +64,6 @@ fun syncExtensionRegistry(extensionManager: ExtensionManager) {
     store.extensionAll().forEach { stored ->
         if (stored.pkg !in loadedPkgs) store.extensionDelete(stored.pkg)
     }
-    store.close()
 }
 
 @Serializable
@@ -92,7 +98,69 @@ data class RepoEntryDto(
     val sources: List<RepoSourceDto> = emptyList(),
     val versionCode: Long = 0,
     val isAnime: Boolean = false,
+    val hasUpdate: Boolean = false,
+    val installedVersion: String? = null,
+    val icon: String = "",
+    val jar: String = "",
 )
+
+private fun localExtensionIconUrl(pkg: String, versionCode: Long): String =
+    "/api/v1/extensions/icon?pkg=${URLEncoder.encode(pkg, Charsets.UTF_8)}&v=$versionCode"
+
+private fun resolveRepoIconUrl(raw: String?, pkg: String, repoUrl: String): String {
+    val base = repoUrl.substringBeforeLast('/')
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+    if (trimmed.isNotEmpty()) return "$base/${trimmed.trimStart('/')}"
+    if (pkg.isNotEmpty() && base.isNotEmpty()) return "$base/icon/$pkg.png"
+    return ""
+}
+
+private class CachedExtensionIcon(val mime: String, val bytes: ByteArray)
+
+private fun parseJsonRepoEntries(
+    text: String,
+    repoUrl: String,
+    json: Json,
+    installedByPkg: Map<String, ExtensionManager.LoadedExtension>,
+    extensionsDir: File,
+): List<RepoEntryDto> =
+    json.parseToJsonElement(text).jsonArray.map { el ->
+        val o = el.jsonObject
+        val apk = o["apk"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val pkg = o["pkg"]?.jsonPrimitive?.contentOrNull ?: ""
+        val version = o["version"]?.jsonPrimitive?.contentOrNull ?: ""
+        val versionCode = o["code"]?.jsonPrimitive?.longOrNull
+            ?: o["versionCode"]?.jsonPrimitive?.longOrNull
+            ?: 0L
+        val inst = installedByPkg[pkg]
+        val installed = apk.isNotEmpty() &&
+            (inst != null || (!apk.startsWith("http") && File(extensionsDir, apk).exists()))
+        val hasUpdate = inst != null && versionCode > inst.meta.versionCode && versionCode > 0
+        val repoIcon = resolveRepoIconUrl(o["icon"]?.jsonPrimitive?.contentOrNull, pkg, repoUrl)
+        RepoEntryDto(
+            name = o["name"]?.jsonPrimitive?.contentOrNull ?: "",
+            pkg = pkg,
+            lang = o["lang"]?.jsonPrimitive?.contentOrNull ?: "",
+            nsfw = (o["nsfw"]?.jsonPrimitive?.contentOrNull ?: "0") == "1",
+            apk = apk,
+            version = version,
+            installed = installed,
+            versionCode = versionCode,
+            hasUpdate = hasUpdate,
+            installedVersion = inst?.meta?.versionName,
+            icon = if (inst != null) localExtensionIconUrl(inst.meta.pkgName, inst.meta.versionCode) else repoIcon,
+            jar = o["jar"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            sources = (o["sources"]?.jsonArray ?: emptyList()).mapNotNull { s ->
+                val so = s.jsonObject
+                RepoSourceDto(
+                    name = so["name"]?.jsonPrimitive?.contentOrNull ?: "",
+                    lang = so["lang"]?.jsonPrimitive?.contentOrNull ?: "",
+                    id = so["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                )
+            },
+        )
+    }
 
 @Serializable
 data class RepoListDto(
@@ -106,6 +174,7 @@ data class RepoListDto(
 data class InstallRequestDto(
     val repoUrl: String = "",
     val apk: String,
+    val jar: String = "",
 )
 
 @Serializable
@@ -144,7 +213,9 @@ fun Application.registerExtensionApi() {
     val json = Json { ignoreUnknownKeys = true }
     val extensionManager = Injekt.get<ExtensionManager>()
     val extensionsDir = ConfigHolder.config.extensionsDir
-    val store = SqliteStore(File(CompatRuntime.cacheDir, "miwayomi.db"))
+    val store = SqliteStore.shared(File(CompatRuntime.cacheDir, "miwayomi.db"))
+    val iconCache = ConcurrentHashMap<String, CachedExtensionIcon>()
+    val missingIcon = CachedExtensionIcon("", ByteArray(0))
 
     routing {
         get("/api/v1/extensions/repo") {
@@ -161,38 +232,44 @@ fun Application.registerExtensionApi() {
             val bytes = response.body.bytes()
             response.close()
 
-            val installedPkgs = extensionManager.loaded.map { it.meta.pkgName }.toSet()
+            val installedByPkg = extensionManager.loaded.associateBy { it.meta.pkgName }
             val entries = try {
-                if (isKeiProto(repo, bytes)) {
-
-                    parseKeiProto(bytes).map {
-                        it.copy(installed = it.pkg.isNotEmpty() && installedPkgs.contains(it.pkg))
+                val parsed = if (isKeiProto(repo, bytes)) {
+                    val storeProto = parseKeiProtoStore(bytes)
+                    if (storeProto.entries.isEmpty() && !storeProto.extensionListUrl.isNullOrBlank()) {
+                        val subRes = client.newCall(GET(storeProto.extensionListUrl)).execute()
+                        if (!subRes.isSuccessful) {
+                            val code = subRes.code
+                            subRes.close()
+                            return@get call.respond(HttpStatusCode.BadGateway, ErrorDto("error reading repo ($code)"))
+                        }
+                        val subBytes = subRes.body.bytes()
+                        subRes.close()
+                        if (isKeiProto(storeProto.extensionListUrl, subBytes)) {
+                            parseKeiProto(subBytes)
+                        } else {
+                            parseJsonRepoEntries(subBytes.toString(Charsets.UTF_8), storeProto.extensionListUrl, json, installedByPkg, extensionsDir)
+                        }
+                    } else {
+                        storeProto.entries
                     }
                 } else {
-
-                    val text = bytes.toString(Charsets.UTF_8)
-                    json.parseToJsonElement(text).jsonArray.map { el ->
-                        val o = el.jsonObject
-                        val apk = o["apk"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val pkg = o["pkg"]?.jsonPrimitive?.contentOrNull ?: ""
-                        RepoEntryDto(
-                            name = o["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                            pkg = pkg,
-                            lang = o["lang"]?.jsonPrimitive?.contentOrNull ?: "",
-                            nsfw = (o["nsfw"]?.jsonPrimitive?.contentOrNull ?: "0") == "1",
-                            apk = apk,
-                            version = o["version"]?.jsonPrimitive?.contentOrNull ?: "",
-                            installed = apk.isNotEmpty() &&
-                                (installedPkgs.contains(pkg) || (!apk.startsWith("http") && File(extensionsDir, apk).exists())),
-                            sources = (o["sources"]?.jsonArray ?: emptyList()).mapNotNull { s ->
-                                val so = s.jsonObject
-                                RepoSourceDto(
-                                    name = so["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                                    lang = so["lang"]?.jsonPrimitive?.contentOrNull ?: "",
-                                )
-                            },
+                    null
+                }
+                if (parsed != null) {
+                    parsed.map { entry ->
+                        val inst = installedByPkg[entry.pkg]
+                        val hasUpdate = inst != null && entry.versionCode > inst.meta.versionCode && entry.versionCode > 0
+                        val repoIcon = resolveRepoIconUrl(entry.icon, entry.pkg, repo)
+                        entry.copy(
+                            installed = inst != null,
+                            hasUpdate = hasUpdate,
+                            installedVersion = inst?.meta?.versionName,
+                            icon = if (inst != null) localExtensionIconUrl(inst.meta.pkgName, inst.meta.versionCode) else repoIcon,
                         )
                     }
+                } else {
+                    parseJsonRepoEntries(bytes.toString(Charsets.UTF_8), repo, json, installedByPkg, extensionsDir)
                 }
             } catch (e: Exception) {
                 return@get call.respond(HttpStatusCode.BadGateway, ErrorDto("invalid index: ${e.message}"))
@@ -202,25 +279,9 @@ fun Application.registerExtensionApi() {
         }
 
         // Locally installed extensions only — no remote repository involved.
-        // Keeps the registry (SQLite) in sync with what is actually loaded.
         get("/api/v1/extensions/installed") {
-            val now = System.currentTimeMillis()
             val disabled = store.disabledSourcesGet()
             val entries = extensionManager.loaded.map { ext ->
-                store.extensionUpsert(
-                    StoredExtension(
-                        pkg = ext.meta.pkgName,
-                        name = ext.meta.name,
-                        versionName = ext.meta.versionName,
-                        versionCode = ext.meta.versionCode,
-                        isNsfw = ext.meta.isNsfw,
-                        isAnime = ext.meta.isAnime,
-                        apkFile = ext.apk.name,
-                        jarFile = ext.jar.name,
-                        sourceCount = ext.manga + ext.anime,
-                        installedAt = now,
-                    ),
-                )
                 val sourceDtos = ext.sources.mapNotNull { s ->
                     when (s) {
                         is MangaSource -> RepoSourceDto(
@@ -259,9 +320,28 @@ fun Application.registerExtensionApi() {
                     sources = sourceDtos,
                     versionCode = ext.meta.versionCode,
                     isAnime = sourceDtos.any { it.type == "anime" },
+                    icon = localExtensionIconUrl(ext.meta.pkgName, ext.meta.versionCode),
                 )
             }
             call.respond(RepoListDto("installed", entries.size, entries.size, entries))
+        }
+
+        get("/api/v1/extensions/icon") {
+            val pkg = call.request.queryParameters["pkg"]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: call.request.queryParameters["sourceId"]?.toLongOrNull()?.let { extensionManager.pkgOf(it) }
+                ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorDto("pkg or sourceId required"))
+            val ext = extensionManager.loaded.firstOrNull { it.meta.pkgName == pkg }
+                ?: return@get call.respond(HttpStatusCode.NotFound)
+            val cacheKey = "${ext.meta.pkgName}:${ext.meta.versionCode}"
+            val icon = iconCache.getOrPut(cacheKey) {
+                PackageTools.extractIcon(ext.apk)?.let { (mime, bytes) -> CachedExtensionIcon(mime, bytes) }
+                    ?: missingIcon
+            }
+            if (icon.bytes.isEmpty()) {
+                return@get call.respond(HttpStatusCode.NotFound)
+            }
+            call.response.headers.append(HttpHeaders.CacheControl, "private, max-age=3600")
+            call.respondBytes(icon.bytes, ContentType.parse(icon.mime))
         }
 
         post("/api/v1/extensions/sources/toggle") {
@@ -325,9 +405,16 @@ fun Application.registerExtensionApi() {
             // breaks the extension with a VerifyError. If the repo has no jar,
             // fall back to conversion.
             var downloadedJar: File? = null
-            if (repoBase != null) {
-                val jarName = destName.substringBeforeLast('.').plus(".jar")
-                val jarUrl = "$repoBase/jar/$jarName"
+            val jarName = destName.substringBeforeLast('.').plus(".jar")
+            val explicitJar = req.jar.trim()
+            val jarUrl = when {
+                explicitJar.startsWith("http://") || explicitJar.startsWith("https://") -> explicitJar
+                repoBase != null -> "$repoBase/jar/$jarName"
+                url.contains("/apk/") -> "${url.substringBeforeLast("/apk/")}/jar/$jarName"
+                url.endsWith(".apk", ignoreCase = true) -> "${url.substringBeforeLast('.')}.jar"
+                else -> null
+            }
+            if (jarUrl != null) {
                 val jarResponse = try {
                     client.newCall(GET(jarUrl)).execute()
                 } catch (_: Throwable) {
@@ -362,6 +449,7 @@ fun Application.registerExtensionApi() {
                 return@post call.respond(HttpStatusCode.InternalServerError, InstallResultDto(ok = false, error = root.message ?: e.message ?: "error loading"))
             }
 
+            iconCache.keys.removeIf { it.startsWith("${loaded.meta.pkgName}:") }
             store.extensionUpsert(
                 StoredExtension(
                     pkg = loaded.meta.pkgName,
@@ -398,6 +486,7 @@ fun Application.registerExtensionApi() {
             if (removed == null) {
                 return@post call.respond(HttpStatusCode.NotFound, UninstallResultDto(ok = false, error = "extension not installed"))
             }
+            iconCache.keys.removeIf { it.startsWith("$pkg:") }
             store.extensionDelete(pkg)
             call.respond(UninstallResultDto(ok = true, name = removed.meta.name, pkg = pkg))
         }

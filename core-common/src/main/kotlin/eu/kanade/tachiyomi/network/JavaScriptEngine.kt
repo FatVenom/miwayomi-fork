@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.network
 
+import android.compat.GraalJsEngineHolder
 import android.content.Context
 import org.graalvm.polyglot.Context as GraalContext
 import tachiyomi.core.common.util.lang.withIOContext
@@ -29,6 +30,7 @@ class JavaScriptEngine(@Suppress("UNUSED_PARAMETER") context: Context) {
         synchronized(lock) {
             sharedContext?.let { return it }
             val ctx = GraalContext.newBuilder("js")
+                .engine(GraalJsEngineHolder.engine)
                 .allowAllAccess(true)
                 .allowExperimentalOptions(true)
                 .build()

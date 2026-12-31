@@ -3,10 +3,13 @@ package miwayomi.extension
 import com.googlecode.d2j.dex.Dex2jar
 import com.googlecode.dex2jar.tools.BaksmaliBaseDexExceptionHandler
 import net.dongliu.apk.parser.ApkFile
+import net.dongliu.apk.parser.bean.AdaptiveIcon
+import net.dongliu.apk.parser.bean.Icon
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
 
 object PackageTools {
@@ -91,4 +94,74 @@ object PackageTools {
 
     fun resolveClassName(className: String, pkgName: String): String =
         if (className.startsWith(".")) pkgName + className else className
+
+    fun extractIcon(apk: File): Pair<String, ByteArray>? {
+        if (!apk.isFile) return null
+        val fromManifest = runCatching {
+            ApkFile(apk).use { parsed ->
+                val candidates = mutableListOf<Pair<Int, ByteArray>>()
+                for (face in parsed.allIcons) {
+                    when (face) {
+                        is Icon -> {
+                            val bytes = face.data
+                            if (bytes != null) candidates.add(face.density to bytes)
+                        }
+                        is AdaptiveIcon -> {
+                            val fg = face.foreground
+                            val fgBytes = fg?.data
+                            val fallbackBytes = face.data
+                            if (fg != null && fgBytes != null) candidates.add(fg.density to fgBytes)
+                            else if (fallbackBytes != null) candidates.add(0 to fallbackBytes)
+                        }
+                        else -> {
+                            val bytes = if (face.isFile) face.data else null
+                            if (bytes != null) candidates.add(0 to bytes)
+                        }
+                    }
+                }
+                candidates
+                    .mapNotNull { (density, data) ->
+                        detectImageMime(data)?.let { mime -> Triple(density, data.size, mime to data) }
+                    }
+                    .maxWithOrNull(compareBy<Triple<Int, Int, Pair<String, ByteArray>>> { it.first }.thenBy { it.second })
+                    ?.third
+            }
+        }.getOrNull()
+        if (fromManifest != null) return fromManifest
+
+        return runCatching {
+            ZipFile(apk).use { zip ->
+                zip.entries().asSequence()
+                    .filter { !it.isDirectory }
+                    .filter { entry ->
+                        val low = entry.name.lowercase()
+                        low.startsWith("res/") &&
+                            !low.endsWith(".9.png") &&
+                            (low.endsWith(".png") || low.endsWith(".webp") || low.endsWith(".jpg") || low.endsWith(".jpeg"))
+                    }
+                    .mapNotNull { entry ->
+                        val data = zip.getInputStream(entry).use { it.readBytes() }
+                        detectImageMime(data)?.let { mime -> mime to data }
+                    }
+                    .maxByOrNull { it.second.size }
+            }
+        }.getOrNull()
+    }
+
+    private fun detectImageMime(bytes: ByteArray): String? {
+        if (bytes.size >= 8 &&
+            bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+        ) return "image/png"
+        if (bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
+            bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
+        ) return "image/webp"
+        if (bytes.size >= 3 &&
+            bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+        ) return "image/jpeg"
+        return null
+    }
 }

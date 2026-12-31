@@ -47,6 +47,7 @@ class ExtensionManager(
 
     private companion object {
         const val MARKER = "META-INF/miwayomi-extension.json"
+        val lenientJson = Json { ignoreUnknownKeys = true }
     }
 
     val loaded: List<LoadedExtension>
@@ -102,7 +103,7 @@ class ExtensionManager(
         JarFile(jar).use { jf ->
             val entry = jf.getJarEntry(MARKER) ?: return null
             val text = jf.getInputStream(entry).bufferedReader().use { it.readText() }
-            Json { ignoreUnknownKeys = true }.decodeFromString<SourceJarMeta>(text)
+            lenientJson.decodeFromString<SourceJarMeta>(text)
         }
     } catch (e: Exception) {
         System.err.println("[miwayomi] Invalid marker in $jar: $e")
@@ -151,11 +152,12 @@ class ExtensionManager(
             }
         }
 
-        val loaded = registerInstances(extMeta, apk = jar, jar = jar, classLoader = classLoader, instances = instances)
-        if (loaded.manga == 0 && loaded.anime == 0 && firstError != null) {
+        if (instances.none { it is MangaSource || it is AnimeSource } && firstError != null) {
             runCatching { classLoader.close() }
             throw firstError
         }
+        extensions.remove(extMeta.pkgName)?.let { unloadExtension(it, setOf(jar.absolutePath)) }
+        val loaded = registerInstances(extMeta, apk = jar, jar = jar, classLoader = classLoader, instances = instances)
         extensions[extMeta.pkgName] = loaded
         println("[miwayomi] Extension (source) loaded: ${extMeta.name} (${extMeta.pkgName}) - manga: ${loaded.manga}, anime: ${loaded.anime}")
         return loaded
@@ -231,11 +233,14 @@ class ExtensionManager(
             }
         }
 
-        val loaded = registerInstances(meta, apk, jar, classLoader, instances)
-        if (loaded.manga == 0 && loaded.anime == 0 && firstError != null) {
+        if (instances.none { it is MangaSource || it is AnimeSource } && firstError != null) {
             runCatching { classLoader.close() }
             throw firstError
         }
+        extensions.remove(meta.pkgName)?.let {
+            unloadExtension(it, setOf(apk.absolutePath, jar.absolutePath))
+        }
+        val loaded = registerInstances(meta, apk, jar, classLoader, instances)
         extensions[meta.pkgName] = loaded
         println("[miwayomi] Extension loaded: ${meta.name} (${meta.pkgName}) - manga: ${loaded.manga}, anime: ${loaded.anime}")
         return loaded
@@ -270,8 +275,7 @@ class ExtensionManager(
         return LoadedExtension(meta, apk, jar, classLoader, manga, anime, registered)
     }
 
-    fun uninstall(pkg: String): LoadedExtension? {
-        val ext = extensions.remove(pkg) ?: return null
+    private fun unloadExtension(ext: LoadedExtension, keepPaths: Set<String> = emptySet()) {
         runCatching {
             for (s in ext.sources) {
                 when (s) {
@@ -287,8 +291,13 @@ class ExtensionManager(
             }
         }
         runCatching { ext.classLoader.close() }
-        runCatching { ext.apk.delete() }
-        runCatching { ext.jar.delete() }
+        if (ext.apk.absolutePath !in keepPaths) runCatching { ext.apk.delete() }
+        if (ext.jar.absolutePath !in keepPaths) runCatching { ext.jar.delete() }
+    }
+
+    fun uninstall(pkg: String): LoadedExtension? {
+        val ext = extensions.remove(pkg) ?: return null
+        unloadExtension(ext)
         println("[miwayomi] Extension uninstalled: ${ext.meta.name} (${ext.meta.pkgName})")
         return ext
     }

@@ -10,7 +10,7 @@ A lightweight server (Ktor, **JVM 21**) that loads **catalog extensions in the T
   <a href="https://github.com/FatVenom/miwayomi-fork/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/FatVenom/miwayomi-fork?color=blue&label=release"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue"></a>
   <img alt="Java" src="https://img.shields.io/badge/Java-21-orange">
-  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-purple">
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.5-purple">
   <a href="https://github.com/FatVenom/miwayomi-fork/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/FatVenom/miwayomi-fork"></a>
   <a href="https://github.com/FatVenom/miwayomi-fork/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/FatVenom/miwayomi-fork"></a>
   <a href="https://github.com/FatVenom/miwayomi-fork/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/FatVenom/miwayomi-fork"></a>
@@ -60,14 +60,14 @@ A lightweight server (Ktor, **JVM 21**) that loads **catalog extensions in the T
 - **Manga**: catalog, search, details, chapters, pages, reading history, and image proxy.
 - **Anime**: catalog, details, episodes, video extraction, and **playback of every format**: HLS (hls.js + `/hls` proxy), **DASH .mpd** (dash.js + `/dash`/`/dashseg` proxy with manifest rewriting), external subtitle tracks, and direct MP4/WebM.
 - **Chunked streaming** (does not load large files into RAM) and **full MIME support** (video, audio, subtitles, playlists, and images) even when the CDN sends `application/octet-stream`.
-- **Authentication front screen**: built-in setup & sign-in UI (`login.html`) with PBKDF2-SHA256 passwords, signed `HttpOnly` session cookies, login rate limiting, optional HTTP Basic Auth, and Settings account controls (disable with `--no-auth` or `MIWAYOMI_NO_AUTH=1`).
+- **Multi-user & authentication front screen**: built-in setup & sign-in UI (`login.html`) with PBKDF2-SHA256 passwords, signed `HttpOnly` session cookies, login rate limiting, optional HTTP Basic Auth, admin user management, and per-user library, categories, favorites, history, and extension settings (disable auth with `--no-auth` or `MIWAYOMI_NO_AUTH=1`).
 - **Cloudflare solving via FlareSolverr** (client `/v1` + interceptor): challenges are solved automatically by FlareSolverr, and the resulting cookies (`cf_clearance`) plus resolved hosts are cached in SQLite for fast reuse.
-- **SQLite persistence**: Cloudflare cookies and resolved hosts survive restarts; also favorites, library entries, custom Anime/Manga categories, manga reading history, anime watch history, per-source visibility toggles, installed extensions, and your repository URLs.
+- **SQLite persistence & runtime efficiency**: shared SQLite store (`SqliteStore.shared`), shared GraalJS engine (`GraalJsEngineHolder`), cached streaming `OkHttpClient` instances, and chunked/bounded 250 MB image cache.
 - **Source settings via API**: exposes the preferences each extension declares (language, quality, domain, ...).
-- **Browse, Categories, Library & History**: dedicated **Browse** screen grouped alphabetically by language with multi-select language filtering and per-source enable/disable switches; **Favorites** as quick access separated from **Library + custom categories** (managed in Settings → Categories); and a unified **History** view for watched anime and read manga.
+- **Browse, Categories, Library & History**: dedicated **Browse** screen in a clean list layout grouped alphabetically by language with multi-select language filtering, per-source enable/disable switches, and extracted extension icons; **Favorites** as quick access separated from **Library + custom categories** (managed via Settings popup); and a unified **History** view for watched anime and read manga.
 - **Anime player with history**: invert episode order (newest/oldest), auto-play the next episode, auto-select the best video source, and a **"Continue watching"** home row that resumes exactly where you left off (progress stored in SQLite).
 - **AniList sync (optional)**: connect your own AniList account from Settings to push your watched-episode progress automatically.
-- **Extension manager** in the WebUI: Installed / Repositories tabs, extension info modal, inline source configuration (`⚙`), source visibility checkboxes, and quick uninstall (`🗑`) with confirmation; installed extensions and repository URLs are saved in SQLite and restored on every start.
+- **Extension manager (Settings-style popup)** in the WebUI: Installed / Repositories tabs with APK & repo icons, in-place extension update detection (`Update`), support for both Mihon and Aniyomi/Animiru `.pb` & JSON indexes, extension info modal, inline source configuration (`⚙`), source visibility checkboxes, and quick uninstall (`🗑`) with confirmation.
 - **Multilingual WebUI**: one JSON file per language in `lang/` (add a file to add a language).
 
 ## Requirements
@@ -338,6 +338,7 @@ miwayomi/
 │                     #   logcat, JavaScriptEngine (GraalJS), torrents stub
 ├── source-api/       # Aniyomi source API ported to JVM (MangaSource/HttpSource + AnimeSource/AnimeHttpSource)
 ├── server/           # Ktor app: extension loading, source managers, REST API, proxy, WebUI
+├── android-app/      # Native Android companion client (Jetpack Compose)
 └── data/             # runtime data: data/extensions/*.apk (+ converted or repo JVM jars), prefs, cache
 ```
 

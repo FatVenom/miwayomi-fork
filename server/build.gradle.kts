@@ -31,8 +31,8 @@ dependencies {
     implementation(libs.asm)
     implementation(libs.asm.tree)
 
-    implementation("de.femtopedia.dex2jar:dex-translator:2.4.38")
-    implementation("de.femtopedia.dex2jar:dex-tools:2.4.38")
+    implementation("de.femtopedia.dex2jar:dex-translator:2.4.39")
+    implementation("de.femtopedia.dex2jar:dex-tools:2.4.39")
 
     implementation("net.dongliu:apk-parser:2.6.10")
 }

@@ -3,11 +3,11 @@
 # miwayomi — headless server image (no Chromium; Cloudflare is handled by
 # FlareSolverr only, see docker-compose.yml / docker/flaresolverr.Dockerfile).
 
-# ---- Stage 1: build the fat JAR (Gradle 8.10.2 on JDK 21) ----
-# The official gradle image ships Gradle 8.10.2 (the version the wrapper pins),
+# ---- Stage 1: build the fat JAR (Gradle 8.14.9 on JDK 21) ----
+# The official gradle image ships Gradle 8.14.9 (the version the wrapper pins),
 # so the build never downloads the Gradle distribution from
 # services.gradle.org — which occasionally 503s on GitHub Actions.
-FROM gradle:8.10.2-jdk21 AS build
+FROM gradle:8.14.9-jdk21 AS build
 USER root
 WORKDIR /src
 

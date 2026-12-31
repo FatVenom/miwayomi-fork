@@ -28,7 +28,7 @@ import java.io.File
 fun Application.registerApi() {
     val mangaSources = Injekt.get<MangaSourceManager>()
     val animeSources = Injekt.get<AnimeSourceManager>()
-    val store = SqliteStore(File(CompatRuntime.cacheDir, "miwayomi.db"))
+    val store = SqliteStore.shared(File(CompatRuntime.cacheDir, "miwayomi.db"))
 
     install(ContentNegotiation) {
         json(Json { ignoreUnknownKeys = true; explicitNulls = false })

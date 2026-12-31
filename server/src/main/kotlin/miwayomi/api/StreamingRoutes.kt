@@ -45,7 +45,14 @@ fun Application.registerStreamingApi() {
                 val cType = inferContentType(url, null)
                 call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=31536000, immutable")
                 call.respondBytesWriter(ContentType.parse(cType), HttpStatusCode.OK) {
-                    writeFully(cached.readBytes())
+                    val buf = ByteArray(64 * 1024)
+                    cached.inputStream().use { input ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            writeFully(buf, 0, read)
+                        }
+                    }
                 }
                 return@get
             }

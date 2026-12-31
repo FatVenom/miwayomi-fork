@@ -19,6 +19,6 @@ dependencies {
 
     implementation(libs.sqlite.jdbc)
 
-    implementation("org.graalvm.polyglot:polyglot:24.1.2")
-    implementation("org.graalvm.js:js:24.1.2")
+    implementation("org.graalvm.polyglot:polyglot:25.6.5.1")
+    implementation("org.graalvm.js:js:25.6.5.1")
 }

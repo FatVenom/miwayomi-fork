@@ -144,6 +144,23 @@
   }
   .btn-submit:hover { background: var(--accent-hi); }
   .btn-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+  .switch-link {
+    display: none;
+    margin-top: 14px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .switch-link button {
+    background: none;
+    border: none;
+    color: var(--accent-hi);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+  .switch-link button:hover { text-decoration: underline; }
   .err {
     display: none;
     background: rgba(255, 77, 94, 0.12);
@@ -197,6 +214,10 @@
         <span id="lblRemember">Keep me signed in</span>
       </label>
       <button type="submit" class="btn-submit" id="submitBtn">Sign in</button>
+      <div class="switch-link" id="switchModeWrap">
+        <span id="switchPrefix"></span>
+        <button type="button" id="switchModeBtn"></button>
+      </div>
     </form>
   </div>
 
@@ -210,9 +231,16 @@
       signInBtn: "Sign in",
       signingIn: "Signing in...",
       setupTitle: "Create admin account",
-      setupSub: "Set up a username and password to protect your miwayomi server.",
+      setupSub: "Set up the primary admin account for your miwayomi server.",
       setupBtn: "Create account",
       creating: "Creating account...",
+      signupTitle: "Create account",
+      signupSub: "Register your own account for personal library, categories, and history.",
+      signupBtn: "Sign up",
+      noAccount: "New here?",
+      goSignup: "Create an account",
+      haveAccount: "Already have an account?",
+      goLogin: "Sign in",
       username: "Username",
       password: "Password",
       confirm: "Confirm password",
@@ -231,9 +259,16 @@
       signInBtn: "Entrar",
       signingIn: "Entrando...",
       setupTitle: "Crear cuenta de administrador",
-      setupSub: "Configura un usuario y contraseña para proteger tu servidor miwayomi.",
+      setupSub: "Configura la cuenta principal de administrador para tu servidor miwayomi.",
       setupBtn: "Crear cuenta",
       creating: "Creando cuenta...",
+      signupTitle: "Crear cuenta",
+      signupSub: "Regístrate para tener tu propia biblioteca, categorías e historial.",
+      signupBtn: "Registrarse",
+      noAccount: "¿Nuevo aquí?",
+      goSignup: "Crear cuenta",
+      haveAccount: "¿Ya tienes cuenta?",
+      goLogin: "Iniciar sesión",
       username: "Usuario",
       password: "Contraseña",
       confirm: "Confirmar contraseña",
@@ -265,6 +300,10 @@
   var rememberCb = document.getElementById("rememberMe");
   var submitBtn = document.getElementById("submitBtn");
   var togglePw = document.getElementById("togglePw");
+  var switchWrap = document.getElementById("switchModeWrap");
+  var switchPrefix = document.getElementById("switchPrefix");
+  var switchBtn = document.getElementById("switchModeBtn");
+  var allowSignup = false;
 
   function applyLang() {
     t = TEXT[lang] || TEXT.en;
@@ -275,16 +314,37 @@
     document.getElementById("lblConfirm").textContent = t.confirm;
     document.getElementById("lblRemember").textContent = t.remember;
     togglePw.textContent = passInput.type === "password" ? t.show : t.hide;
+    confirmWrap.style.display = (mode === "setup" || mode === "register") ? "block" : "none";
+    passInput.autocomplete = (mode === "setup" || mode === "register") ? "new-password" : "current-password";
     if (mode === "setup") {
       formTitle.textContent = t.setupTitle;
       formSub.textContent = t.setupSub;
       submitBtn.textContent = t.setupBtn;
+      switchWrap.style.display = "none";
+    } else if (mode === "register") {
+      formTitle.textContent = t.signupTitle;
+      formSub.textContent = t.signupSub;
+      submitBtn.textContent = t.signupBtn;
+      switchPrefix.textContent = t.haveAccount + " ";
+      switchBtn.textContent = t.goLogin;
+      switchWrap.style.display = allowSignup ? "block" : "none";
     } else {
       formTitle.textContent = t.signInTitle;
       formSub.textContent = t.signInSub;
       submitBtn.textContent = t.signInBtn;
+      switchPrefix.textContent = t.noAccount + " ";
+      switchBtn.textContent = t.goSignup;
+      switchWrap.style.display = allowSignup ? "block" : "none";
     }
   }
+
+  switchBtn.addEventListener("click", function () {
+    clearErr();
+    mode = mode === "register" ? "login" : "register";
+    confirmInput.value = "";
+    applyLang();
+    userInput.focus();
+  });
 
   langSel.value = lang;
   langSel.addEventListener("change", function () {
@@ -318,8 +378,7 @@
         return;
       }
       mode = d.configured ? "login" : "setup";
-      confirmWrap.style.display = mode === "setup" ? "block" : "none";
-      passInput.autocomplete = mode === "setup" ? "new-password" : "current-password";
+      allowSignup = !!(d.configured && d.allowSignup);
       if (mode === "setup" && !userInput.value) userInput.value = "admin";
       applyLang();
       loadingBox.style.display = "none";
@@ -338,13 +397,13 @@
     var username = userInput.value.trim();
     var password = passInput.value;
     if (!username || !password) { showErr(t.errMissing); return; }
-    if (mode === "setup") {
+    if (mode === "setup" || mode === "register") {
       if (password.length < 4) { showErr(t.errShort); return; }
       if (password !== confirmInput.value) { showErr(t.errMismatch); return; }
     }
     submitBtn.disabled = true;
-    submitBtn.textContent = mode === "setup" ? t.creating : t.signingIn;
-    var endpoint = mode === "setup" ? "/api/v1/auth/setup" : "/api/v1/auth/login";
+    submitBtn.textContent = (mode === "setup" || mode === "register") ? t.creating : t.signingIn;
+    var endpoint = mode === "setup" ? "/api/v1/auth/setup" : (mode === "register" ? "/api/v1/auth/register" : "/api/v1/auth/login");
     fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
