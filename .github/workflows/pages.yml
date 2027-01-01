@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -15,10 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -29,6 +27,42 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: docs
+          name: github-pages-${{ github.run_attempt }}
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for artifact indexing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ART_NAME="github-pages-${{ github.run_attempt }}"
+          for i in $(seq 1 12); do
+            FOUND=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq "[.artifacts[] | select(.name == \"$ART_NAME\")] | length")
+            if [[ "$FOUND" -ge 1 ]]; then
+              echo "Artifact $ART_NAME is visible (attempt $i)."
+              exit 0
+            fi
+            echo "Waiting for $ART_NAME to appear in API (attempt $i/12)..."
+            sleep 5
+          done
+          echo "::warning::Artifact $ART_NAME still not visible after 60s; proceeding to deploy-pages anyway."
       - name: Deploy
         id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Wait before retrying deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 10
+      - name: Retry Deploy
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
